@@ -12,6 +12,9 @@ export interface ParsedPartyRow {
   partyType: 'BUYER' | 'SUPPLIER';
   openingDue: number;
   currentDue: number;
+  openingDueInput?: string;
+  currentDueInput?: string;
+  sectorInput?: string;
   totalJoma: number;
   totalKhoroch: number;
   notes: string;
@@ -408,6 +411,7 @@ function detectAndParseStandardPartyTable(
   let dueCol = -1;
   let openCol = -1;
   let notesCol = -1;
+  let sectorCol = -1;
 
   for (let r = 0; r < Math.min(rows.length, 12); r++) {
     const row = rows[r];
@@ -419,16 +423,18 @@ function detectAndParseStandardPartyTable(
         phoneCol = c;
       } else if (/ঠিকানা|গ্রাম|মোকাম|মার্কেট|Address|Location/i.test(val) && addrCol === -1) {
         addrCol = c;
-      } else if (/(?:মোট\s*বাকি|বর্তমান\s*বাকি|বাকি|বকেয়া|পাওনা|দেনা|জের|Due|Balance|Payable|Receivable)/i.test(val) && dueCol === -1) {
-        dueCol = c;
+      } else if (targetType === 'BUYER' && /^(?:সেক্টর|খাত|Sector)$/i.test(val) && sectorCol === -1) {
+        sectorCol = c;
       } else if (/(?:প্রারম্ভিক|সাবেক|পূর্বের|Opening)/i.test(val) && openCol === -1) {
         openCol = c;
+      } else if (/(?:মোট\s*বাকি|বর্তমান\s*বাকি|বাকি|বকেয়া|পাওনা|দেনা|জের|Due|Balance|Payable|Receivable)/i.test(val) && dueCol === -1) {
+        dueCol = c;
       } else if (/(?:মন্তব্য|নোট|বিবরণ|Notes|Remarks)/i.test(val) && notesCol === -1) {
         notesCol = c;
       }
     }
 
-    if (nameCol !== -1 && (dueCol !== -1 || phoneCol !== -1)) {
+    if (nameCol !== -1 && (dueCol !== -1 || phoneCol !== -1 || (targetType === 'BUYER' && openCol !== -1))) {
       headerRowIdx = r;
       break;
     }
@@ -453,17 +459,19 @@ function detectAndParseStandardPartyTable(
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r];
     const nameVal = cellToStr(row[nameCol]);
-    if (!nameVal || /সর্বমোট|মোট|Total|Grand/i.test(nameVal)) continue;
+    if (targetType === 'BUYER') {
+      if (!row.some((cell) => cellToStr(cell)) || /^(?:সর্বমোট|মোট|Grand\s*Total|Total)(?:$|\s*[:ঃ])/i.test(nameVal)) continue;
+    } else if (!nameVal || /সর্বমোট|মোট|Total|Grand/i.test(nameVal)) continue;
 
     // Clean Phone
-    const phoneVal = phoneCol !== -1 ? cleanPhoneNumber(row[phoneCol]) : '';
+    const phoneVal = phoneCol === -1 ? '' : targetType === 'BUYER' ? cellToStr(row[phoneCol]) : cleanPhoneNumber(row[phoneCol]);
     // Clean Address
     const addrVal = addrCol !== -1 ? cellToStr(row[addrCol]) : '';
     // Due Amount
-    const rawDue = dueCol !== -1 ? parseSmartNumber(row[dueCol]) : 0;
+    const rawDue = dueCol !== -1 ? parseSmartNumber(row[dueCol]) : targetType === 'BUYER' && openCol !== -1 ? parseSmartNumber(row[openCol]) : 0;
     const rawOpen = openCol !== -1 ? parseSmartNumber(row[openCol]) : rawDue;
 
-    if (!nameVal || (rawDue === 0 && !phoneVal)) continue;
+    if (targetType !== 'BUYER' && rawDue === 0 && !phoneVal) continue;
 
     items.push({
       id: `ROW-${Date.now()}-${r}-${Math.random().toString(36).substring(2, 6)}`,
@@ -473,6 +481,11 @@ function detectAndParseStandardPartyTable(
       partyType: targetType,
       openingDue: rawOpen,
       currentDue: rawDue,
+      ...(targetType === 'BUYER' ? {
+        currentDueInput: cellToStr(row[dueCol !== -1 ? dueCol : openCol]) || undefined,
+        openingDueInput: cellToStr(row[openCol]) || undefined,
+        sectorInput: cellToStr(row[sectorCol]) || undefined,
+      } : {}),
       totalJoma: 0,
       totalKhoroch: rawDue,
       notes: notesCol !== -1 ? cellToStr(row[notesCol]) : `এক্সেল শিট (${sheetName}) হতে ইমপোর্ট`,

@@ -8,6 +8,7 @@ import type {
   LedgerEntry,
   CashbookEntry,
   Expense,
+  ExpenseAccount,
   DashboardStats,
   PartyType,
   PaymentMethod,
@@ -24,7 +25,7 @@ declare global {
 
 // Dynamic PIN retriever ensuring latest unlocked/stored PIN is always used
 export function getDynamicPin(): string {
-  if (typeof window === 'undefined') return '5555';
+  if (typeof window === 'undefined') return '';
   try {
     const rawPin =
       sessionStorage.getItem('maha_pin') ||
@@ -32,12 +33,12 @@ export function getDynamicPin(): string {
       localStorage.getItem('maha_pin') ||
       localStorage.getItem('maha_app_pin') ||
       localStorage.getItem('pin') ||
-      '5555';
+      '';
     // Convert any Bengali digits to English digits
     const cleaned = String(rawPin).replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d).toString()).trim();
-    return /^\d{4}$/.test(cleaned) ? cleaned : '5555';
+    return /^\d{4}$/.test(cleaned) ? cleaned : '';
   } catch {
-    return '5555';
+    return '';
   }
 }
 
@@ -69,41 +70,9 @@ let mockCommodities: Commodity[] = [
   { id: 5, name_bn: 'আমন ধান (স্বর্ণা)', name_en: 'Aman Paddy', default_bag_weight_kg: 75, current_stock_kg: 5250, current_stock_bags: 70, current_wac_per_kg: 32.5, current_wac_per_mon: 1300, is_active: 1, created_at: '', updated_at: '' },
 ];
 
-let mockParties: Party[] = [
-  { id: 1, name: 'মোঃ করিম বেপারী', phone: '01712345678', address: 'চলনবিল, গুরুদাসপুর', party_type: 'SUPPLIER', opening_balance: -25000, current_balance: -25000, is_active: 1, created_at: '', updated_at: '' },
-  { id: 2, name: 'রহমান ট্রেডার্স (মিল মালিক)', phone: '01819876543', address: 'ঈশ্বরদী, পাবনা', party_type: 'BUYER', opening_balance: 145000, current_balance: 145000, is_active: 1, created_at: '', updated_at: '' },
-  { id: 3, name: 'আনিসুর রহমান চাষী', phone: '01733221100', address: 'ধারাবারিষা, নাটোর', party_type: 'SUPPLIER', opening_balance: 0, current_balance: 0, is_active: 1, created_at: '', updated_at: '' },
-];
+let mockParties: Party[] = [];
 
-let mockNotes: Note[] = [
-  {
-    id: 1,
-    title: 'চলনবিল হাট সরিষার দরদাম',
-    content: 'আজকের মাঘি সরিষার বাজার দর মণপ্রতি ২৮৫০ থেকে ২৯৫০ টাকা। শুকনা ও পরিষ্কার মাল দেখে কিনতে হবে।',
-    category: 'দরদাম',
-    is_pinned: 1,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 2,
-    title: 'করিম বেপারীর বাকির তাগাদা',
-    content: 'আগামী রবিবারে ৫০,০০০ টাকা কিস্তি জমা দেওয়ার কথা। ফোন দিয়ে মনে করিয়ে দিতে হবে।',
-    category: 'বেপারী স্মরণিকা',
-    is_pinned: 1,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 3,
-    title: 'গুদাম নম্বর ২ এর তেরপল মেরামত',
-    content: 'বৃষ্টি আসার আগেই গুদামের উত্তর পাশের চাল ও তেরপল ঠিক করতে হবে। মিস্ত্রি খালেককে দায়িত্ব দেওয়া হয়েছে।',
-    category: 'সাধারণ',
-    is_pinned: 0,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-];
+let mockNotes: Note[] = [];
 
 export const dbService = {
   commodities: {
@@ -278,7 +247,7 @@ export const dbService = {
       if (window.api?.parties?.updateLedgerNote) return window.api.parties.updateLedgerNote(id, desc);
       return { success: true };
     },
-    importLegacyExcel: async (payload: { parties: any[] }): Promise<{ success: boolean; importedCount: number; totalEntriesCount: number; message: string }> => {
+    importLegacyExcel: async (payload: { parties: any[]; mode?: 'customer' }): Promise<{ success: boolean; importedCount: number; totalEntriesCount: number; message: string }> => {
       if (window.api?.parties?.importLegacyExcel) return window.api.parties.importLegacyExcel(payload);
       return await apiFetch<{ success: boolean; importedCount: number; totalEntriesCount: number; message: string }>(
         '/api/parties/import-legacy-excel',
@@ -446,6 +415,7 @@ export const dbService = {
       entries: CashbookEntry[];
       total_inflow: number;
       total_outflow: number;
+      bank_expense?: number;
       closing_balance: number;
     }> => {
       if (window.api) return window.api.cashbook.getDaily(date);
@@ -477,23 +447,40 @@ export const dbService = {
   expenses: {
     getAll: async (limit?: number, sector?: SectorFilter): Promise<Expense[]> => {
       if (window.api) return window.api.expenses.getAll(limit);
-      try {
-        const params = new URLSearchParams();
-        if (limit) params.set('limit', limit.toString());
+      const rows: Expense[] = [];
+      const pageSize = 250;
+      let before: number | undefined;
+      while (limit === undefined || rows.length < limit) {
+        const size = limit === undefined ? pageSize : Math.min(pageSize, limit - rows.length);
+        const params = new URLSearchParams({ limit: String(size) });
         if (sector && sector !== 'all') params.set('sector', sector);
-        const q = params.toString() ? `?${params.toString()}` : '';
-        return await apiFetch<Expense[]>(`/api/expenses${q}`);
-      } catch {
-        return [];
+        if (before !== undefined) params.set('before', String(before));
+        const page = await apiFetch<Expense[]>(`/api/expenses?${params}`);
+        rows.push(...page);
+        if (page.length < size) break;
+        const next = page[page.length - 1].id;
+        if (before !== undefined && next >= before) throw new Error('খরচের তালিকার পরবর্তী পৃষ্ঠা পাওয়া যায়নি।');
+        before = next;
       }
+      return rows;
     },
-    create: async (data: any): Promise<Expense> => {
+    getAccounts: (sector?: SectorFilter): Promise<ExpenseAccount[]> =>
+      apiFetch(`/api/expense-accounts${sector && sector !== 'all' ? `?sector=${sector}` : ''}`),
+    createAccount: (data: Omit<ExpenseAccount, 'id'>): Promise<ExpenseAccount> =>
+      apiFetch('/api/expense-accounts', { method: 'POST', body: JSON.stringify(data) }),
+    updateAccount: (id: number, data: Omit<ExpenseAccount, 'id'>): Promise<ExpenseAccount> =>
+      apiFetch(`/api/expense-accounts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteAccount: (id: number): Promise<{ success: boolean }> =>
+      apiFetch(`/api/expense-accounts/${id}`, { method: 'DELETE' }),
+    create: async (data: Partial<Expense> & { posting_key?: string }): Promise<Expense> => {
       if (window.api) return window.api.expenses.create(data);
-      return await apiFetch<Expense>('/api/expenses', { method: 'POST', body: JSON.stringify(data) });
+      return apiFetch('/api/expenses', { method: 'POST', body: JSON.stringify(data) });
     },
+    update: (id: number, data: Partial<Expense>): Promise<Expense> =>
+      apiFetch(`/api/expenses/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: async (id: number): Promise<{ success: boolean; message?: string }> => {
       if (window.api?.expenses?.delete) return window.api.expenses.delete(id);
-      return await apiFetch<{ success: boolean; message?: string }>(`/api/expenses/${id}`, { method: 'DELETE' });
+      return apiFetch(`/api/expenses/${id}`, { method: 'DELETE' });
     },
   },
 
@@ -723,17 +710,16 @@ export const dbService = {
         return { success: false, filePath: '', message: `ব্যাকআপ ত্রুটি: ${err.message}` };
       }
     },
+    downloadWebSnapshot: async (): Promise<unknown> => {
+      const data = await apiFetch<{ backup: unknown }>('/api/system/backup', { method: 'POST' });
+      if (!data.backup) throw new Error('ব্যাকআপ তৈরি হয়নি।');
+      return data.backup;
+    },
+    recoverWebSnapshot: async (backup: unknown): Promise<{ success: boolean; inserted: number; message: string }> =>
+      apiFetch('/api/system/restore', { method: 'POST', body: JSON.stringify({ backup }) }),
     restoreBackup: async (sourcePath: string): Promise<{ success: boolean; message: string; safetyBackupPath?: string }> => {
       if (window.api) return window.api.system.restoreBackup(sourcePath);
-      try {
-        const res = await apiFetch<any>('/api/system/restore', {
-          method: 'POST',
-          body: JSON.stringify({ filePath: sourcePath }),
-        });
-        return res;
-      } catch (err: any) {
-        return { success: false, message: `রিস্টোর ত্রুটি: ${err.message}` };
-      }
+      return { success: false, message: 'ওয়েবে JSON স্ন্যাপশট ফাইল বেছে রিস্টোর করুন।' };
     },
     selectBackupDirectory: async (): Promise<string | null> => {
       if (window.api) return window.api.system.selectBackupDirectory();
@@ -771,8 +757,8 @@ export const dbService = {
       } catch {
         return {
           org_name: 'মাহা এন্টারপ্রাইজ',
-          proprietor: 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স',
-          contacts: 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241',
+          proprietor: '',
+          contacts: '',
           location: 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর',
         };
       }
@@ -866,13 +852,7 @@ export const dbService = {
           message: res.message || 'পিন কোড সফলভাবে পরিবর্তন করা হয়েছে',
         };
       } catch (err: any) {
-        // Fallback to updating system setting
-        try {
-          await dbService.system.updateSetting('app_pin', enNew);
-          return { success: true, message: `পিন কোড সফলভাবে পরিবর্তন করা হয়েছে (নতুন পিন: ${enNew})` };
-        } catch (e: any) {
-          return { success: false, message: err?.message || e?.message || 'পিন পরিবর্তন ব্যর্থ হয়েছে' };
-        }
+        return { success: false, message: err?.message || 'পিন পরিবর্তন ব্যর্থ হয়েছে' };
       }
     },
   },
@@ -928,7 +908,7 @@ export const dbService = {
     },
     restoreBackup: async (fileIdOrPath: string): Promise<{ success: boolean; message: string }> => {
       if (window.api?.drive) return window.api.drive.restoreBackup(fileIdOrPath);
-      return { success: true, message: 'ডেমো রিস্টোর সম্পন্ন' };
+      return { success: false, message: 'ওয়েবে JSON স্ন্যাপশট বেছে রিস্টোর করুন।' };
     },
     saveCredentials: async (jsonContent: string): Promise<{ success: boolean; message: string; email?: string }> => {
       if (window.api?.drive) return window.api.drive.saveCredentials(jsonContent);

@@ -2,7 +2,6 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { APP_CONFIG } from '../config/appConfig';
 import { dbService } from '../services/api';
 
-export const DEFAULT_PIN = APP_CONFIG.defaultPin || '5555';
 export const AUTO_LOCK_TIMEOUT_MS = (APP_CONFIG.autoLockMinutes || 30) * 60 * 1000; // 30 minutes = 1,800,000 ms
 
 interface SecurityContextType {
@@ -19,7 +18,7 @@ const SecurityContext = createContext<SecurityContextType>({
   setIsLocked: () => {},
   lockApp: () => {},
   unlockApp: () => {},
-  getActivePin: () => DEFAULT_PIN,
+  getActivePin: () => '',
   changePin: async () => ({ success: false, message: '' }),
 });
 
@@ -49,11 +48,12 @@ export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Fallback below
       }
     }
-    return DEFAULT_PIN;
+    return '';
   }, []);
 
-  // Sync PIN from backend on mount
+  // Desktop-only IPC settings sync; Web PIN is verified by the server on login.
   useEffect(() => {
+    if (!window.api) return;
     let isMounted = true;
     dbService.system.getSettings().then((settings) => {
       if (!isMounted) return;
@@ -100,18 +100,13 @@ export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     try {
-      // 1. Immediately store new PIN across local & session storage
+      const res = await dbService.auth.changePin(cleanedCurrent, cleanedNew);
+      if (!res.success) throw new Error(res.message);
       localStorage.setItem('maha_pin', cleanedNew);
       localStorage.setItem('maha_app_pin', cleanedNew);
       localStorage.setItem('pin', cleanedNew);
       sessionStorage.setItem('maha_pin', cleanedNew);
       sessionStorage.setItem('maha_app_pin', cleanedNew);
-
-      // 2. Call backend auth changePin endpoint
-      const res = await dbService.auth.changePin(cleanedCurrent, cleanedNew);
-      if (!res.success) {
-        throw new Error(res.message);
-      }
 
       return { success: true, message: `পিন কোড সফলভাবে পরিবর্তন করা হয়েছে (নতুন পিন: ${cleanedNew})` };
     } catch (err: any) {

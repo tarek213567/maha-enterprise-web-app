@@ -391,7 +391,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
       expTotal += amt;
       return {
         id: e.id,
-        category: e.category,
+        category: e.category_override || e.category,
         amount: roundMoney(amt),
         paidTo: e.paid_to || '',
         paymentMode: e.payment_mode || 'CASH',
@@ -436,13 +436,13 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
              COALESCE(SUM(CASE WHEN entry_type = 'INFLOW' THEN amount ELSE 0 END), 0) as inf,
              COALESCE(SUM(CASE WHEN entry_type = 'OUTFLOW' THEN amount ELSE 0 END), 0) as outf
            FROM cashbook
-           WHERE entry_date < ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0
+           WHERE NOT (COALESCE(reference_no,'') = 'EXPENSE_LEDGER' AND payment_mode = 'BANK') AND entry_date < ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0
              AND (sector = ? OR sector = 'general' OR sector IS NULL)`
         : `SELECT
              COALESCE(SUM(CASE WHEN entry_type = 'INFLOW' THEN amount ELSE 0 END), 0) as inf,
              COALESCE(SUM(CASE WHEN entry_type = 'OUTFLOW' THEN amount ELSE 0 END), 0) as outf
            FROM cashbook
-           WHERE entry_date < ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0`;
+           WHERE NOT (COALESCE(reference_no,'') = 'EXPENSE_LEDGER' AND payment_mode = 'BANK') AND entry_date < ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0`;
       const priorStmt = isSectorScoped ? db.prepare(priorSql).bind(bstDate, sector) : db.prepare(priorSql).bind(bstDate);
       const prior = await priorStmt.first().catch(() => ({ inf: 0, outf: 0 }));
       openingBalance = roundMoney((prior?.inf || 0) - (prior?.outf || 0));
@@ -453,13 +453,13 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
            COALESCE(SUM(CASE WHEN entry_type = 'INFLOW' THEN amount ELSE 0 END), 0) as today_in,
            COALESCE(SUM(CASE WHEN entry_type = 'OUTFLOW' THEN amount ELSE 0 END), 0) as today_out
          FROM cashbook
-         WHERE entry_date = ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0
+         WHERE NOT (COALESCE(reference_no,'') = 'EXPENSE_LEDGER' AND payment_mode = 'BANK') AND entry_date = ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0
            AND (sector = ? OR sector = 'general' OR sector IS NULL)`
       : `SELECT
            COALESCE(SUM(CASE WHEN entry_type = 'INFLOW' THEN amount ELSE 0 END), 0) as today_in,
            COALESCE(SUM(CASE WHEN entry_type = 'OUTFLOW' THEN amount ELSE 0 END), 0) as today_out
          FROM cashbook
-         WHERE entry_date = ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0`;
+         WHERE NOT (COALESCE(reference_no,'') = 'EXPENSE_LEDGER' AND payment_mode = 'BANK') AND entry_date = ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0`;
     const todayCashStmt = isSectorScoped ? db.prepare(todayCashSql).bind(bstDate, sector) : db.prepare(todayCashSql).bind(bstDate);
     const todayCashbook = await todayCashStmt.first().catch(() => ({ today_in: 0, today_out: 0 }));
 
@@ -735,7 +735,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
     expTotal += amt;
     return {
       id: e.id,
-      category: e.category,
+      category: e.category_override || e.category,
       amount: roundMoney(amt),
       paidTo: e.paid_to || '',
       paymentMode: e.payment_mode || 'CASH',

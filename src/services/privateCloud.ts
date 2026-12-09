@@ -1,9 +1,7 @@
 import { dbService } from './api';
 
-export const API_TOKEN = '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk';
-export const TARGET_ID = '1904683489';
 export const FILE_PREFIX = 'Maha_Backup_';
-export const OWNER_LABEL = 'আল জাবির সরকার';
+export const OWNER_LABEL = 'Maha Enterprise';
 
 /**
  * ১. ক্লাউডে ডাটাবেজ ব্যাকআপ আপলোড (Upload Backup to Private Cloud)

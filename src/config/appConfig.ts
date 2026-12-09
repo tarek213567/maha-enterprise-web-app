@@ -5,13 +5,12 @@ export const APP_CONFIG = {
   subtitle: 'পাইকারি শস্য বাণিজ্য ও আড়তদারি | চাচকৈড় বাজার, গুরুদাসপুর, নাটোর',
   version: 'v1.5.0 PRO',
   rawVersion: '1.5.0',
-  proprietor: 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স',
-  phone1: '01711054499',
-  phone2: '01711703241',
-  contacts: 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241',
+  proprietor: '',
+  phone1: '',
+  phone2: '',
+  contacts: '',
   location: 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর',
   commoditiesList: 'সরিষা • ভুট্টা • পাট • গম • ধান • খেসারী',
-  defaultPin: '5555',
   autoLockMinutes: 30,
 };
 

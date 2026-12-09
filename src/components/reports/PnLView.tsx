@@ -1,3 +1,4 @@
+import { useBusinessIdentity } from '../../hooks/useBusinessContact';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   BarChart3,
@@ -46,6 +47,7 @@ export const PnLView: React.FC = () => {
   const currentMonthStr = todayStr.substring(0, 7); // 'YYYY-MM'
   const currentYearNum = now.getFullYear();
 
+  const { contact, proprietor } = useBusinessIdentity();
   // Active Tab
   const [activeTab, setActiveTab] = useState<ReportTab>('DAILY_INCOME');
 
@@ -93,7 +95,7 @@ export const PnLView: React.FC = () => {
         dbService.reports.getPnL(monthStart, monthEnd, activeSector),
         dbService.sales.getAll(1000, activeSector),
         dbService.purchases.getAll(1000, activeSector),
-        dbService.expenses.getAll(1000, activeSector),
+        dbService.expenses.getAll(undefined, activeSector).catch(() => []),
         dbService.commodities.getAll(activeSector),
       ]);
 
@@ -127,8 +129,9 @@ export const PnLView: React.FC = () => {
   }, [purchases, activeSector]);
 
   const filteredExpenses = useMemo(() => {
-    if (activeSector === 'all') return expenses;
-    return expenses.filter((e) => e.sector === activeSector || e.sector === 'general' || !e.sector);
+    const posted = expenses.filter(e => !e.is_test_draft);
+    if (activeSector === 'all') return posted;
+    return posted.filter((e) => e.sector === activeSector || e.sector === 'general' || !e.sector);
   }, [expenses, activeSector]);
 
   const filteredCommodities = useMemo(() => {
@@ -316,7 +319,7 @@ export const PnLView: React.FC = () => {
     // Itemized Expense Breakdown by Category
     const expCategoryMap = new Map<string, { category: string; count: number; amount: number }>();
     for (const e of monthExpensesList) {
-      const cat = e.category || 'অন্যান্য পরিচালন খরচ';
+      const cat = e.category === 'GADDI' ? (isBn ? 'গদি খরচ' : 'Office / Gaddi Expenses') : (e.category || 'অন্যান্য পরিচালন খরচ');
       const existing = expCategoryMap.get(cat) || { category: cat, count: 0, amount: 0 };
       existing.count += 1;
       existing.amount += Number(e.amount || 0);
@@ -754,10 +757,10 @@ export const PnLView: React.FC = () => {
             </h2>
           </div>
           <p className="text-xs font-bold text-[var(--text-secondary)]">
-            মোঃ আব্দুর রশিদ সরকার এন্ড সন্স &bull; পাইকারি শস্য বাণিজ্য ও আড়তদারি
+            {proprietor ? `${proprietor} • ` : ''}পাইকারি শস্য বাণিজ্য ও আড়তদারি
           </p>
           <p className="text-[11px] text-[var(--text-muted)]">
-            চাচকৈড় বাজার, গুরুদাসপুর, নাটোর | ফোন: 01711054499, 01711703241
+            চাচকৈড় বাজার, গুরুদাসপুর, নাটোর{contact && ` | ফোন: ${contact}`}
           </p>
           <div className="flex items-center justify-center gap-2 mt-2">
             <span className="inline-block px-3 py-1 bg-[var(--surface-secondary)] border border-[var(--border-color)] rounded-lg text-xs font-bold text-amber-400">

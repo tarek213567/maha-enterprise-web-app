@@ -16,24 +16,31 @@ import {
   parsePartiesFromExcel,
   ParsedPartyRow,
 } from '../../utils/smartExcelParser';
+import type { SectorType } from '../../../electron/types';
 import { dbService } from '../../services/api';
 import {
   toBnDigits,
   formatTakaBn,
-  parseSmartNumber,
+  toEnDigits,
 } from '../../utils/bengaliNumbers';
+
+const sectorLabels: Record<SectorType, string> = { jute: 'পাট', maize: 'ভুট্টা', mustard: 'সরিষা', general: 'সাধারণ' };
 
 interface CustomerExcelImportModalProps {
   isOpen: boolean;
+  defaultSector: SectorType;
   onClose: () => void;
-  onImportSuccess: () => void;
+  onImportSuccess: () => void | Promise<void>;
 }
 
 export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> = ({
   isOpen,
+  defaultSector,
   onClose,
   onImportSuccess,
 }) => {
+  const [sectorOverride, setSectorOverride] = useState<SectorType | ''>('');
+  const [balanceEdits, setBalanceEdits] = useState<Record<string, string>>({});
   const [fileList, setFileList] = useState<File[]>([]);
   const [parsedRows, setParsedRows] = useState<ParsedPartyRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -55,6 +62,8 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
     setLoading(true);
     setError('');
     setFileList(files);
+    setParsedRows([]);
+    setBalanceEdits({});
 
     try {
       const allRows: ParsedPartyRow[] = [];
@@ -90,10 +99,6 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
     setParsedRows((prev) =>
       prev.map((r) => {
         if (r.id !== id) return r;
-        if (field === 'currentDue' || field === 'openingDue') {
-          const num = parseSmartNumber(value);
-          return { ...r, [field]: num, openingDue: num };
-        }
         return { ...r, [field]: value };
       })
     );
@@ -104,7 +109,12 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
   };
 
   const selectedRows = parsedRows.filter((r) => r.selected);
-  const totalSelectedDue = selectedRows.reduce((sum, r) => sum + (r.currentDue || 0), 0);
+  const readBalance = (raw: string | number) => {
+    const value = toEnDigits(String(raw)).trim().replace(/।/g, '.').replace(/[\s,৳]/g, '');
+    return /^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(value) ? Number(value) : NaN;
+  };
+  const getDue = (row: ParsedPartyRow) => readBalance(balanceEdits[row.id] ?? (row.currentDueInput ?? row.currentDue));
+  const totalSelectedDue = selectedRows.reduce((sum, row) => sum + (getDue(row) || 0), 0);
   const dualLedgerCount = parsedRows.filter((r) => r.sourceType === 'DUAL_COLUMN_LEDGER').length;
 
   const handleExecuteImport = async () => {
@@ -113,30 +123,49 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
       return;
     }
 
+    if (submitting) return;
     setSubmitting(true);
+    setError('');
     setImportProgress(`ডাটাবেজে ${toBnDigits(selectedRows.length)} জন পার্টির লেজার ইমপোর্ট সম্পন্ন হচ্ছে...`);
 
     try {
       // Map rows for batch import endpoint
-      const payloadParties = selectedRows.map((row) => ({
-        name: row.name.trim(),
-        phone: row.phone.trim(),
-        address: row.address.trim() || 'চাচকৈড় বাজার, গুরুদাসপুর',
-        party_type: row.partyType || 'BUYER',
-        opening_balance: row.currentDue || 0,
-        current_balance: row.currentDue || 0,
-        notes: row.notes || 'পুরনো এক্সেল থেকে স্মার্ট ইমপোর্ট',
-        ledgerEntries: row.ledgerEntries || [],
-      }));
+      const chosenSector = sectorOverride || defaultSector;
+      const payloadParties = selectedRows.map((row, index) => {
+        const name = row.name.trim().replace(/\s+/g, ' ');
+        let phone = toEnDigits(row.phone.trim()).replace(/[\s()-]/g, '');
+        if (/^(?:\+?88)01[3-9]\d{8}$/.test(phone)) phone = phone.slice(-11);
+        if (/^1[3-9]\d{8}$/.test(phone)) phone = '0' + phone;
+        const address = row.address.trim();
+        const due = getDue(row);
+        const opening = row.openingDueInput === undefined ? due : readBalance(row.openingDueInput);
+        const label = `সারি ${toBnDigits(index + 1)} (${name || 'নাম নেই'})`;
+        if (name.length < 2 || name.length > 180 || !/\p{L}/u.test(name)) throw new Error(`${label}: সঠিক গ্রাহকের নাম লিখুন।`);
+        if (phone && !/^01[3-9]\d{8}$/.test(phone)) throw new Error(`${label}: সঠিক মোবাইল নম্বর লিখুন।`);
+        if (address.length > 500) throw new Error(`${label}: ঠিকানা ৫০০ অক্ষরের মধ্যে লিখুন।`);
+        if (!Number.isFinite(due) || !Number.isFinite(opening)) throw new Error(`${label}: সঠিক টাকার অঙ্ক লিখুন। উৎস ফাইলের প্রারম্ভিক জেরও যাচাই করুন।`);
+        return {
+          name, phone, address,
+          party_type: 'BUYER',
+          sector: row.sectorInput?.trim() || chosenSector,
+          opening_balance: opening,
+          current_balance: due,
+          notes: row.notes || 'পুরনো এক্সেল থেকে স্মার্ট ইমপোর্ট',
+          ledgerEntries: row.ledgerEntries || [],
+        };
+      });
 
-      const res = await dbService.parties.importLegacyExcel({ parties: payloadParties });
-      alert(res.message || 'সকল নির্বাচিত পার্টি ও লেজার সফলভাবে ইমপোর্ট করা হয়েছে!');
-
-      onImportSuccess();
+      const res = await dbService.parties.importLegacyExcel({ parties: payloadParties, mode: 'customer' });
+      await onImportSuccess();
+      alert(res.message);
+      setFileList([]);
+      setParsedRows([]);
+      setBalanceEdits({});
+      setSectorOverride('');
       onClose();
     } catch (err: any) {
       console.error(err);
-      alert(`ইমপোর্ট করার সময় ত্রুটি ঘটেছে: ${err.message || 'অজানা সমস্যা'}`);
+      setError(`ইমপোর্ট করা যায়নি: ${err.message || 'অজানা সমস্যা'}`);
     } finally {
       setSubmitting(false);
       setImportProgress('');
@@ -229,6 +258,20 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
             </div>
           )}
 
+          <label className="flex flex-wrap items-center gap-2 text-xs font-bold">
+            সেক্টর (ফাইলে উল্লেখ না থাকলে)
+            <select
+              value={sectorOverride || defaultSector}
+              onChange={(e) => setSectorOverride(e.target.value as SectorType)}
+              disabled={submitting}
+              className="p-2 rounded-lg border border-[var(--border-color)] bg-[var(--surface-secondary)]"
+            >
+              <option value="jute">পাট</option>
+              <option value="maize">ভুট্টা</option>
+              <option value="mustard">সরিষা</option>
+            </select>
+          </label>
+
           {error && (
             <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -297,7 +340,7 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
                           />
                         </th>
                         <th className="py-2.5 px-3">পার্টির নাম ও ঠিকানা *</th>
-                        <th className="py-2.5 px-3 w-32">পার্টির ধরন</th>
+                        <th className="py-2.5 px-3 w-32">সেক্টর</th>
                         <th className="py-2.5 px-3 text-right">মোট জমা (৳)</th>
                         <th className="py-2.5 px-3 text-right">মোট খরচ (৳)</th>
                         <th className="py-2.5 px-3 text-right">অবশিষ্ট টাকা (৳) *</th>
@@ -349,14 +392,14 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
                                 </div>
                               </td>
                               <td className="py-2 px-3">
-                                <select
-                                  value={row.partyType || 'BUYER'}
-                                  onChange={(e) => handleRowChange(row.id, 'partyType', e.target.value as any)}
-                                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1 text-xs font-bold text-slate-800 dark:text-slate-200 outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
-                                >
-                                  <option value="BUYER">ক্রেতা (Customer)</option>
-                                  <option value="SUPPLIER">পাওনাদার (Creditor)</option>
-                                </select>
+                                <input
+                                  aria-label="সারির সেক্টর"
+                                  type="text"
+                                  value={row.sectorInput ?? ''}
+                                  placeholder={sectorLabels[sectorOverride || defaultSector]}
+                                  onChange={(e) => handleRowChange(row.id, 'sectorInput', e.target.value)}
+                                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1 text-xs font-bold"
+                                />
                               </td>
                               <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
                                 {formatTakaBn(row.totalJoma || 0, false)}
@@ -367,8 +410,8 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
                               <td className="py-2 px-3 text-right">
                                 <input
                                   type="text"
-                                  value={row.currentDue}
-                                  onChange={(e) => handleRowChange(row.id, 'currentDue', e.target.value)}
+                                  value={balanceEdits[row.id] ?? row.currentDueInput ?? row.currentDue}
+                                  onChange={(e) => setBalanceEdits((prev) => ({ ...prev, [row.id]: e.target.value }))}
                                   className="w-28 text-right bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 rounded-md px-2 py-1 text-amber-700 dark:text-amber-300 font-bold font-mono outline-none focus:ring-1 focus:ring-amber-500"
                                 />
                               </td>

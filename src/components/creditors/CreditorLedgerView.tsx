@@ -1,3 +1,4 @@
+import { useBusinessIdentity } from '../../hooks/useBusinessContact';
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -48,6 +49,7 @@ import { useSector } from '../../context/SectorContext';
 import { SectorType } from '../../../electron/types';
 
 export const CreditorLedgerView: React.FC = () => {
+  const { proprietor } = useBusinessIdentity();
   const { activeSector } = useSector();
   const [creditors, setCreditors] = useState<Party[]>([]);
   const [loading, setLoading] = useState(true);
@@ -989,7 +991,7 @@ export const CreditorLedgerView: React.FC = () => {
                     <p className="text-xs text-amber-200/80 flex items-center gap-2 mt-0.5">
                       <span>চাঁচকৈড় বাজার, গুরুদাসপুর, নাটোর</span>
                       <span>•</span>
-                      <span>স্বত্বাধিকারী: মো: আব্দুর রশিদ সরকার এন্ড সন্স</span>
+                      {proprietor && <span>স্বত্বাধিকারী: {proprietor}</span>}
                     </p>
                   </div>
                 </div>

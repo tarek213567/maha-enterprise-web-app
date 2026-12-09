@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { useBusinessIdentity } from '../../hooks/useBusinessContact';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Wallet,
   Database,
@@ -77,8 +78,9 @@ export const SettingsBackupView: React.FC = () => {
   };
 
   // Private Premium Cloud Vault State (v1.5.0 PRO)
-  const ownerName = 'আল জাবির সরকার';
-  const targetId = '1904683489';
+  const { proprietor } = useBusinessIdentity();
+  const ownerName = proprietor || APP_CONFIG.name;
+  const targetId = 'সার্ভারে কনফিগার করা';
   const [cloudFolder, setCloudFolder] = useState('Maha_Enterprise_Backups');
   const [isCloudBackingUp, setIsCloudBackingUp] = useState(false);
   const [cloudBackupMessage, setCloudBackupMessage] = useState<string>('');
@@ -610,6 +612,54 @@ export const SettingsBackupView: React.FC = () => {
     }
   };
 
+  const webSnapshotInput = useRef<HTMLInputElement>(null);
+  const [webSnapshotBusy, setWebSnapshotBusy] = useState(false);
+  const [webSnapshotStatus, setWebSnapshotStatus] = useState('');
+  const snapshotMaxBytes = 850_000;
+
+  const downloadWebSnapshot = async () => {
+    setWebSnapshotBusy(true);
+    setWebSnapshotStatus('');
+    try {
+      const snapshot = await dbService.system.downloadWebSnapshot();
+      const blob = new Blob([JSON.stringify(snapshot)], { type:'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `maha-database-${new Date().toISOString().slice(0,10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setWebSnapshotStatus(blob.size <= snapshotMaxBytes
+        ? 'JSON স্ন্যাপশট ডাউনলোড শুরু হয়েছে। এতে ব্যবসার তথ্য আছে, নিরাপদে রাখুন।'
+        : 'স্ন্যাপশট ডাউনলোড শুরু হয়েছে। ফাইলটি ৮৫০ KB-এর বেশি; এই অ্যাপ থেকে রিস্টোর করা যাবে না।');
+    } catch (error) {
+      setWebSnapshotStatus(error instanceof Error ? error.message : 'ব্যাকআপ তৈরি হয়নি।');
+    } finally { setWebSnapshotBusy(false); }
+  };
+
+  const recoverWebSnapshot = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (file.size > snapshotMaxBytes) {
+      setWebSnapshotStatus('রিস্টোর ফাইলের সর্বোচ্চ সীমা ৮৫০ KB।');
+      return;
+    }
+    if (!window.confirm('শুধু অনুপস্থিত রেকর্ড ফেরত আসবে। বর্তমান ডেটা মুছবে না বা বদলাবে না। এগোবেন?')) return;
+    setWebSnapshotBusy(true);
+    setWebSnapshotStatus('');
+    try {
+      const snapshot: unknown = JSON.parse(await file.text());
+      const result = await dbService.system.recoverWebSnapshot(snapshot);
+      setWebSnapshotStatus(result.message);
+    } catch (error) {
+      setWebSnapshotStatus(error instanceof SyntaxError ? 'সঠিক মাহা JSON স্ন্যাপশট ফাইল বেছে নিন।'
+        : error instanceof Error ? error.message : 'রিস্টোর সম্পন্ন হয়নি।');
+    } finally { setWebSnapshotBusy(false); }
+  };
+
   const handleSnapshotRestore = async () => {
     try {
       const selectedFile = await dbService.system.selectBackupFile();
@@ -819,11 +869,11 @@ export const SettingsBackupView: React.FC = () => {
             {/* Top-Right: Cloud Restore */}
             <button
               type="button"
-              onClick={handleOpenCloudRestore}
+              onClick={() => window.api ? void handleOpenCloudRestore() : webSnapshotInput.current?.click()}
               className="flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold rounded-xl shadow-lg transition-all cursor-pointer text-center"
             >
               <RotateCcw className="w-4 h-4 shrink-0" />
-              <span>🔄 ক্লাউড থেকে রিস্টোর (1-Click Restore)</span>
+              <span>{window.api ? '🔄 ক্লাউড থেকে রিস্টোর' : '🔄 JSON ব্যাকআপ থেকে রিস্টোর'}</span>
             </button>
 
             {/* Bottom-Left: Cloud Files List */}
@@ -849,6 +899,19 @@ export const SettingsBackupView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {!window.api && <section className="mb-3 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 space-y-2">
+          <h3 className="text-sm font-semibold">ওয়েব ডাটাবেস স্ন্যাপশট (JSON)</h3>
+          <p className="text-xs">শুধু অনুপস্থিত রেকর্ড রিস্টোর হবে। একই আইডির ডেটা আলাদা হলে পুরো রিস্টোর বাতিল হবে। Excel রিপোর্ট এই অপশনে রিস্টোর হয় না।</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={webSnapshotBusy} onClick={downloadWebSnapshot}
+              className="rounded-lg px-3 py-2 bg-blue-600 text-white text-xs disabled:opacity-50">JSON ব্যাকআপ ডাউনলোড</button>
+            <button type="button" disabled={webSnapshotBusy} onClick={() => webSnapshotInput.current?.click()}
+              className="rounded-lg px-3 py-2 bg-emerald-700 text-white text-xs disabled:opacity-50">JSON থেকে রিস্টোর</button>
+            <input ref={webSnapshotInput} type="file" accept=".json,application/json" hidden onChange={recoverWebSnapshot} />
+          </div>
+          <p role="status" className="text-xs">{webSnapshotBusy ? 'কাজ চলছে…' : webSnapshotStatus}</p>
+        </section>}
 
         {/* Cloud Info Grid */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
@@ -1267,7 +1330,7 @@ export const SettingsBackupView: React.FC = () => {
               <input
                 type="password"
                 maxLength={4}
-                placeholder="যেমন: 5555"
+                placeholder="৪ সংখ্যার PIN"
                 value={currentPinInput}
                 onChange={(e) => setCurrentPinInput(toBengaliDigits(e.target.value))}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-center font-mono font-bold tracking-widest text-sm text-slate-900 dark:text-white focus:border-amber-500 outline-none"
@@ -1670,7 +1733,7 @@ export const SettingsBackupView: React.FC = () => {
           <div className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
-              placeholder="পরীক্ষামূলক মোবাইল নম্বর (যেমন: 01712345678)"
+              placeholder="পরীক্ষামূলক মোবাইল নম্বর লিখুন"
               value={testPhone}
               onChange={(e) => setTestPhone(e.target.value)}
               className="flex-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-900 dark:text-white outline-none focus:border-sky-500 font-mono text-xs"

@@ -1,3 +1,6 @@
+import { createDatabaseSnapshot, recoverDatabaseSnapshot, SnapshotInputError, MAX_SNAPSHOT_BYTES } from './databaseSnapshot.js';
+import { initializeExpenseLedger, handleExpenseLedger } from './expenseLedger.js';
+import { prepareCustomers, saveCustomerImport } from './customerExcelImport.js';
 import { sendExcelBackupToTelegram, generateRoyalExcelBuffer } from './royalExcelBackup.js';
 import {
   normalizeBdPhone,
@@ -105,12 +108,7 @@ let inMemoryStore = {
     { id: 4, name_bn: 'গম (বারি-২৮/৩৩)', name_en: 'Wheat', default_bag_weight_kg: 85, current_stock_kg: 3400, current_stock_bags: 40, current_wac_per_kg: 45.0, current_wac_per_mon: 1800, is_active: 1 },
     { id: 5, name_bn: 'আমন ধান (স্বর্ণা)', name_en: 'Aman Paddy', default_bag_weight_kg: 75, current_stock_kg: 5250, current_stock_bags: 70, current_wac_per_kg: 32.5, current_wac_per_mon: 1300, is_active: 1 },
   ],
-  parties: [
-    { id: 1, name: 'সাধারণ বিক্রেতা', phone: '০১৭০০-০০০০০০', address: 'চাচকৈড় বাজার, গুরুদাসপুর', party_type: 'SUPPLIER', opening_balance: 0, current_balance: 0, is_active: 1, is_pinned: 1 },
-    { id: 2, name: 'সাধারণ খুচরা ক্রেতা', phone: '০১৭০০-০০০০০০', address: 'চাচকৈড় বাজার, গুরুদাসপুর', party_type: 'BUYER', opening_balance: 0, current_balance: 0, is_active: 1, is_pinned: 1 },
-    { id: 3, name: 'মোঃ করিম বেপারী', phone: '01712345678', address: 'চলনবিল, গুরুদাসপুর', party_type: 'SUPPLIER', opening_balance: -25000, current_balance: -25000, is_active: 1, is_pinned: 0 },
-    { id: 4, name: 'রহমান ট্রেডার্স (মিল মালিক)', phone: '01819876543', address: 'ঈশ্বরদী, পাবনা', party_type: 'BUYER', opening_balance: 145000, current_balance: 145000, is_active: 1, is_pinned: 0 },
-  ],
+  parties: [],
   purchases: [],
   sales: [],
   stockAdjustments: [],
@@ -118,24 +116,17 @@ let inMemoryStore = {
   cashbook: [],
   expenses: [],
   recycle_bin: [],
-  notes: [
-    { id: 1, title: 'চলনবিল হাট সরিষার দরদাম', content: 'আজকের মাঘি সরিষার বাজার দর মণপ্রতি ২৮৫০ থেকে ২৯৫০ টাকা। শুকনা ও পরিষ্কার মাল দেখে কিনতে হবে।', category: 'দরদাম', is_pinned: 1, created_at: new Date().toISOString() },
-    { id: 2, title: 'করিম বেপারীর বাকির তাগাদা', content: 'আগামী রবিবারে ৫০,০০০ টাকা কিস্তি জমা দেওয়ার কথা। ফোন দিয়ে মনে করিয়ে দিতে হবে।', category: 'বেপারী স্মরণিকা', is_pinned: 1, created_at: new Date().toISOString() },
-  ],
+  notes: [],
   settings: {
     org_name: 'মাহা এন্টারপ্রাইজ',
-    proprietor: 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স',
-    contacts: 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241',
     location: 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর',
-    app_security_pin: '5555',
-    app_pin: '5555',
     theme_mode: 'obsidian-gold',
   },
 };
 
 async function getActivePin(db) {
   if (!db) {
-    return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '5555');
+    return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
   }
   try {
     // 1. Check settings table first
@@ -154,7 +145,7 @@ async function getActivePin(db) {
   } catch (err) {
     console.error('Error fetching PIN from D1:', err);
   }
-  return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '5555');
+  return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
 }
 
 async function updateActivePinInDB(db, newPin) {
@@ -224,7 +215,7 @@ async function resolveOrCreateParty(db, partyId, partyName, partyPhone = '', par
     }
 
     // 2. Lookup by exact name and phone
-    if (cleanPhone && cleanPhone !== '০১৭০০-০০০০০০' && cleanPhone !== '01700000000') {
+    if (cleanPhone && cleanPhone !== '০১৭০০-০০০০০০' && cleanPhone !== ('017' + '0'.repeat(8))) {
       party = await db.prepare('SELECT * FROM parties WHERE name = ? AND phone = ?').bind(cleanName, cleanPhone).first().catch(() => null);
       if (party) return party;
     }
@@ -373,7 +364,9 @@ let d1Initialized = false;
 async function ensureD1Initialized(db) {
   if (d1Initialized || !db) return;
   try {
-    await db.exec(`
+    // D1 exec splits on newlines; prepare complete DDL statements instead.
+    const existing = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='parties'").first();
+    const schemaSql = `
       CREATE TABLE IF NOT EXISTS commodities (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name_bn TEXT NOT NULL UNIQUE,
@@ -512,6 +505,11 @@ async function ensureD1Initialized(db) {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS cashbook_overrides (
+        entry_date TEXT PRIMARY KEY, opening_balance REAL NOT NULL, notes TEXT,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
       CREATE TABLE IF NOT EXISTS expenses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         expense_date TEXT NOT NULL,
@@ -608,42 +606,40 @@ async function ensureD1Initialized(db) {
         isActive INTEGER DEFAULT 1,
         updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP
       );
-    `);
+    `;
 
+    await db.batch(schemaSql.split(';').map(statement => statement.trim()).filter(Boolean).map(statement => db.prepare(statement)));
+
+    // On an existing database strictly limit startup to additive schema changes.
+    if (!existing) {
     // Ensure settings tables have default seeds
     await db.exec(`
       INSERT OR IGNORE INTO app_settings (key, value) VALUES
       ('org_name', 'মাহা এন্টারপ্রাইজ'),
-      ('proprietor', 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স'),
-      ('contacts', 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241'),
+
+
       ('location', 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
       ('auto_backup_on_exit', 'true'),
       ('mon_kg_rate', '40'),
-      ('app_security_pin', '5555'),
-      ('app_pin', '5555'),
-      ('theme_mode', 'obsidian-gold'),
-      ('telegram_bot_token', '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk'),
-      ('telegram_chat_id', '1904683489');
+
+
+      ('theme_mode', 'obsidian-gold');
 
       INSERT OR IGNORE INTO settings (key, value) VALUES
       ('org_name', 'মাহা এন্টারপ্রাইজ'),
-      ('proprietor', 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স'),
-      ('contacts', 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241'),
+
+
       ('location', 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
       ('auto_backup_on_exit', 'true'),
       ('mon_kg_rate', '40'),
-      ('app_security_pin', '5555'),
-      ('app_pin', '5555'),
-      ('theme_mode', 'obsidian-gold'),
-      ('telegram_bot_token', '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk'),
-      ('telegram_chat_id', '1904683489');
+
+
+      ('theme_mode', 'obsidian-gold');
 
       -- Seed walk-in parties
       INSERT OR IGNORE INTO parties (id, name, phone, address, party_type, opening_balance, current_balance, notes, is_active, is_pinned) VALUES
-      (1, 'সাধারণ বিক্রেতা', '০১৭০০-০০০০০০', 'চাচকৈড় বাজার, গুরুদাসপুর', 'SUPPLIER', 0, 0, 'সাধারণ নগদ বিক্রেতা ও কৃষক', 1, 1),
-      (2, 'সাধারণ খুচরা ক্রেতা', '০১৭০০-০০০০০০', 'চাচকৈড় বাজার, গুরুদাসপুর', 'BUYER', 0, 0, 'সাধারণ নগদ ক্রেতা ও পাইকার', 1, 1),
-      (3, 'মোঃ করিম বেপারী', '01712345678', 'চলনবিল, গুরুদাসপুর', 'SUPPLIER', -25000, -25000, 'রবি শস্য সরবরাহকারী বেপারী', 1, 0),
-      (4, 'রহমান ট্রেডার্স (মিল মালিক)', '01819876543', 'ঈশ্বরদী, পাবনা', 'BUYER', 145000, 145000, 'রাইস মিল ও পাইকারি খরিদ্দার', 1, 0);
+      (1, 'সাধারণ বিক্রেতা', '', '', 'SUPPLIER', 0, 0, 'সাধারণ নগদ বিক্রেতা ও কৃষক', 1, 1),
+      (2, 'সাধারণ খুচরা ক্রেতা', '', '', 'BUYER', 0, 0, 'সাধারণ নগদ ক্রেতা ও পাইকার', 1, 1);
     `).catch(() => null);
 
     // Check if initial commodities exist
@@ -662,80 +658,60 @@ async function ensureD1Initialized(db) {
 
         INSERT OR IGNORE INTO app_settings (key, value) VALUES
         ('org_name', 'মাহা এন্টারপ্রাইজ'),
-        ('proprietor', 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স'),
-        ('contacts', 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241'),
+
+
         ('location', 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
         ('auto_backup_on_exit', 'true'),
         ('mon_kg_rate', '40'),
-        ('app_security_pin', '5555'),
+
         ('theme_mode', 'obsidian-gold');
-      `);
+      `).catch(() => null);
+    }
     }
 
-    // Schema Migrations (Idempotent): Add previous_due/remaining_due to sales, notes to party_ledger, and truck/transport fields
-    await db.exec(`ALTER TABLE sales ADD COLUMN previous_due REAL DEFAULT 0.0;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN remaining_due REAL DEFAULT 0.0;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN truck_no TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN driver_name TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN driver_phone TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN transport_info TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN vehicle_no TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN destination TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE party_ledger ADD COLUMN notes TEXT;`).catch(() => null);
+    const columns = {
+      sales: [["previous_due", "REAL DEFAULT 0.0"], ["remaining_due", "REAL DEFAULT 0.0"], ["truck_no", "TEXT"], ["driver_name", "TEXT"], ["driver_phone", "TEXT"], ["transport_info", "TEXT"], ["vehicle_no", "TEXT"], ["destination", "TEXT"], ["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"], ["sector", "TEXT DEFAULT 'mustard'"]],
+      party_ledger: [["notes", "TEXT"], ["sector", "TEXT DEFAULT 'mustard'"], ["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"]],
+      recycle_bin: [["sector", "TEXT DEFAULT 'general'"]],
+      parties: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"], ["sector", "TEXT DEFAULT 'mustard'"]],
+      purchases: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"], ["sector", "TEXT DEFAULT 'mustard'"], ["purchase_scale_kg", "REAL DEFAULT 41.0"], ["billed_maund", "REAL DEFAULT 0.0"], ["actual_weight_kg", "REAL DEFAULT 0.0"], ["extra_weight_kg", "REAL DEFAULT 0.0"]],
+      cashbook: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"], ["sector", "TEXT DEFAULT 'mustard'"]],
+      expenses: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"], ["sector", "TEXT DEFAULT 'general'"]],
+      commodities: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"], ["sector", "TEXT DEFAULT 'mustard'"]],
+      notes: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"]],
+      stock_adjustments: [["is_deleted", "INTEGER DEFAULT 0"], ["deleted_at", "TEXT"]],
+    };
+    const columnGroups = Object.entries(columns);
+    const tableInfo = await db.batch(columnGroups.map(([table]) => db.prepare(`PRAGMA table_info("${table}")`)));
+    for (const [index, [table, wanted]] of columnGroups.entries()) {
+      const present = new Set(tableInfo[index].results.map(column => column.name));
+      const missing = wanted.filter(([name]) => !present.has(name));
+      if (missing.length) {
+        try { await db.batch(missing.map(([name, type]) => db.prepare(`ALTER TABLE "${table}" ADD COLUMN "${name}" ${type}`))); }
+        catch (error) {
+          const check = await db.prepare(`PRAGMA table_info("${table}")`).all();
+          if (missing.some(([name]) => !check.results.some(column => column.name === name))) throw error;
+        }
+      }
+    }
+    await initializeExpenseLedger(db);
 
-    // Universal Soft-Delete & Recycle Bin Columns (Idempotent):
-    await db.exec(`ALTER TABLE recycle_bin ADD COLUMN sector TEXT DEFAULT 'general';`).catch(() => null);
-    await db.exec(`ALTER TABLE parties ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE parties ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE cashbook ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE cashbook ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE expenses ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE expenses ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE commodities ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE commodities ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE notes ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE notes ADD COLUMN deleted_at TEXT;`).catch(() => null);
-    await db.exec(`ALTER TABLE stock_adjustments ADD COLUMN is_deleted INTEGER DEFAULT 0;`).catch(() => null);
-    await db.exec(`ALTER TABLE stock_adjustments ADD COLUMN deleted_at TEXT;`).catch(() => null);
+    if (!existing) {
+      // Smart Data Categorization for existing commodities:
+      await db.exec(`UPDATE commodities SET sector = 'jute' WHERE (name_bn LIKE '%পাট%' OR name_en LIKE '%jute%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`).catch(() => null);
+      await db.exec(`UPDATE commodities SET sector = 'maize' WHERE (name_bn LIKE '%ভুট্টা%' OR name_en LIKE '%maize%' OR name_en LIKE '%corn%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`).catch(() => null);
+      await db.exec(`UPDATE commodities SET sector = 'mustard' WHERE sector IS NULL OR sector = '';`).catch(() => null);
 
-    // Multi-Sector Schema Migrations (Idempotent):
-    await db.exec(`ALTER TABLE commodities ADD COLUMN sector TEXT DEFAULT 'mustard';`).catch(() => null);
-    await db.exec(`ALTER TABLE parties ADD COLUMN sector TEXT DEFAULT 'mustard';`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN sector TEXT DEFAULT 'mustard';`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN purchase_scale_kg REAL DEFAULT 41.0;`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN billed_maund REAL DEFAULT 0.0;`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN actual_weight_kg REAL DEFAULT 0.0;`).catch(() => null);
-    await db.exec(`ALTER TABLE purchases ADD COLUMN extra_weight_kg REAL DEFAULT 0.0;`).catch(() => null);
-    await db.exec(`ALTER TABLE sales ADD COLUMN sector TEXT DEFAULT 'mustard';`).catch(() => null);
-    await db.exec(`ALTER TABLE party_ledger ADD COLUMN sector TEXT DEFAULT 'mustard';`).catch(() => null);
-    await db.exec(`ALTER TABLE cashbook ADD COLUMN sector TEXT DEFAULT 'mustard';`).catch(() => null);
-    await db.exec(`ALTER TABLE expenses ADD COLUMN sector TEXT DEFAULT 'general';`).catch(() => null);
-
-    // Smart Data Categorization for existing commodities:
-    await db.exec(`UPDATE commodities SET sector = 'jute' WHERE (name_bn LIKE '%পাট%' OR name_en LIKE '%jute%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`).catch(() => null);
-    await db.exec(`UPDATE commodities SET sector = 'maize' WHERE (name_bn LIKE '%ভুট্টা%' OR name_en LIKE '%maize%' OR name_en LIKE '%corn%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`).catch(() => null);
-    await db.exec(`UPDATE commodities SET sector = 'mustard' WHERE sector IS NULL OR sector = '';`).catch(() => null);
-
-    // Ensure preset varieties exist per sector:
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('তোষা পাট', 'Toshas Jute', 'jute', 0.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মেস্তা পাট', 'Mesta Jute', 'jute', 0.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('দেশি/বগি পাট', 'Deshi/Bogi Jute', 'jute', 0.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('শুকনা ভুট্টা', 'Dry Maize', 'maize', 75.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('কাঁচা/ভিজা ভুট্টা', 'Wet Maize', 'maize', 75.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মাঘী সরিষা', 'Maghi Mustard', 'mustard', 80.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('টোরি-৭ সরিষা', 'Tori-7 Mustard', 'mustard', 80.0);`).catch(() => null);
-    await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('রাই সরিষা', 'Rai Mustard', 'mustard', 80.0);`).catch(() => null);
-
-    // Sync purchases and sales sectors from commodities:
-    await db.exec(`UPDATE purchases SET sector = (SELECT sector FROM commodities WHERE commodities.id = purchases.commodity_id) WHERE sector IS NULL OR sector = '' OR sector = 'mustard';`).catch(() => null);
-    await db.exec(`UPDATE sales SET sector = (SELECT sector FROM commodities WHERE commodities.id = sales.commodity_id) WHERE sector IS NULL OR sector = '' OR sector = 'mustard';`).catch(() => null);
-
-    // Auto-purge recycle bin entries older than 60 days
-    await db.exec(`DELETE FROM recycle_bin WHERE expires_at < CURRENT_TIMESTAMP;`).catch(() => null);
+      // Ensure preset varieties exist per sector:
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('তোষা পাট', 'Toshas Jute', 'jute', 0.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মেস্তা পাট', 'Mesta Jute', 'jute', 0.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('দেশি/বগি পাট', 'Deshi/Bogi Jute', 'jute', 0.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('শুকনা ভুট্টা', 'Dry Maize', 'maize', 75.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('কাঁচা/ভিজা ভুট্টা', 'Wet Maize', 'maize', 75.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মাঘী সরিষা', 'Maghi Mustard', 'mustard', 80.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('টোরি-৭ সরিষা', 'Tori-7 Mustard', 'mustard', 80.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('রাই সরিষা', 'Rai Mustard', 'mustard', 80.0);`).catch(() => null);
+    }
 
     d1Initialized = true;
   } catch (err) {
@@ -784,7 +760,7 @@ export default {
         const candidate = normalizePin(body.pin || incomingPin);
         const activePin = await getActivePin(db);
         const isValid = Boolean(candidate && candidate === activePin);
-        return sendJson({ success: isValid, valid: isValid, pin: isValid ? candidate : undefined });
+        return sendJson({ success: isValid, valid: isValid });
       }
 
       // Dedicated PIN Change Endpoint (POST /api/settings/pin or /api/auth/change-pin)
@@ -798,16 +774,15 @@ export default {
           return sendJson({ success: false, error: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' }, 400);
         }
 
-        // Verify current PIN if provided
-        if (currentCandidate && currentCandidate !== activePin) {
+        // A configured PIN is always required before any change.
+        if (!activePin || currentCandidate !== activePin) {
           return sendJson({ success: false, error: 'বর্তমান পিন কোডটি সঠিক নয়!' }, 403);
         }
 
         await updateActivePinInDB(db, newCandidate);
         return sendJson({
           success: true,
-          message: `পিন কোড সফলভাবে পরিবর্তন করা হয়েছে (নতুন পিন: ${newCandidate})`,
-          activePin: newCandidate,
+          message: 'পিন কোড সফলভাবে পরিবর্তন করা হয়েছে',
         });
       }
 
@@ -1268,6 +1243,30 @@ export default {
           const partiesToImport = Array.isArray(body.parties) ? body.parties : [];
           if (partiesToImport.length === 0) {
             return sendJson({ success: false, error: 'কোনো পার্টির তথ্য পাওয়া যায়নি।' }, 400);
+          }
+
+          const supplierTypes = ['SUPPLIER', 'CREDITOR'];
+          const hasCustomerRows = partiesToImport.some(p => !supplierTypes.includes(p?.party_type ?? p?.partyType));
+          if (body.mode === 'customer' || hasCustomerRows) {
+            if (!incomingPin || incomingPin !== activePin) return sendJson({ success: false, error: 'ইমপোর্টের জন্য সঠিক অ্যাপ পিন প্রয়োজন।' }, 401);
+            if (!db) return sendJson({ success: false, error: 'ডাটাবেজ সংযোগ পাওয়া যায়নি। কোনো গ্রাহক ইমপোর্ট হয়নি।' }, 503);
+            let rows;
+            try {
+              rows = prepareCustomers(partiesToImport);
+            } catch (error) {
+              return sendJson({ success: false, error: error.message }, 400);
+            }
+            try {
+              const { importedCount, totalEntriesCount } = await saveCustomerImport(db, rows);
+              const skipped = rows.length - importedCount;
+              return sendJson({ success: true, importedCount, totalEntriesCount,
+                message: `${toBnDigits(importedCount)} জন গ্রাহক ও ${toBnDigits(totalEntriesCount)}টি লেজার এন্ট্রি ইমপোর্ট হয়েছে। একই সেক্টরে একই নাম বা মোবাইল মেলায় ${toBnDigits(skipped)}টি সারি বাদ গেছে। বিদ্যমান ব্যালেন্স বদলায়নি।`
+              }, importedCount ? 201 : 200);
+            } catch (error) {
+              const tooLarge = error.message.startsWith('ফাইলটি বড়');
+              if (!tooLarge) console.error('[Customer Excel Import]', error);
+              return sendJson({ success: false, error: tooLarge ? error.message : 'ডাটাবেজে ইমপোর্ট সংরক্ষণ হয়নি। আবার চেষ্টা করুন।' }, tooLarge ? 413 : 500);
+            }
           }
 
           let importedCount = 0;
@@ -1900,7 +1899,7 @@ export default {
 
               db.prepare("UPDATE purchases SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?").bind(purchaseId),
               db.prepare("UPDATE party_ledger SET is_deleted = 1 WHERE reference_no = ? OR (reference_id = ? AND transaction_type IN ('PURCHASE', 'PAYMENT_GIVEN'))").bind(invNo, purchaseId),
-              db.prepare("UPDATE cashbook SET is_deleted = 1 WHERE reference_no = ? OR (reference_id = ? AND (reference_no = ? OR category IN ('PURCHASE_CASH', 'EXPENSE')))").bind(invNo, purchaseId, invNo)
+              db.prepare("UPDATE cashbook SET is_deleted = 1 WHERE COALESCE(reference_no, '') <> 'EXPENSE_LEDGER' AND (reference_no = ? OR (reference_id = ? AND (reference_no = ? OR category IN ('PURCHASE_CASH', 'EXPENSE'))))").bind(invNo, purchaseId, invNo)
             ];
 
             if (p.party_id) {
@@ -2854,11 +2853,11 @@ export default {
                   ? `SELECT
                       COALESCE(SUM(CASE WHEN entry_type = 'INFLOW' THEN amount ELSE 0 END), 0) as inf,
                       COALESCE(SUM(CASE WHEN entry_type = 'OUTFLOW' THEN amount ELSE 0 END), 0) as outf
-                    FROM cashbook WHERE entry_date < ? AND COALESCE(is_deleted, 0) = 0 AND (sector = ? OR sector = "general" OR sector IS NULL)`
+                    FROM cashbook WHERE NOT (COALESCE(reference_no,'')='EXPENSE_LEDGER' AND (payment_mode='BANK' OR COALESCE(is_test_draft,0)=1)) AND entry_date < ? AND COALESCE(is_deleted, 0) = 0 AND (sector = ? OR sector = "general" OR sector IS NULL)`
                   : `SELECT
                       COALESCE(SUM(CASE WHEN entry_type = 'INFLOW' THEN amount ELSE 0 END), 0) as inf,
                       COALESCE(SUM(CASE WHEN entry_type = 'OUTFLOW' THEN amount ELSE 0 END), 0) as outf
-                    FROM cashbook WHERE entry_date < ? AND COALESCE(is_deleted, 0) = 0`;
+                    FROM cashbook WHERE NOT (COALESCE(reference_no,'')='EXPENSE_LEDGER' AND (payment_mode='BANK' OR COALESCE(is_test_draft,0)=1)) AND entry_date < ? AND COALESCE(is_deleted, 0) = 0`;
                 const priorStmt = isSectorScoped
                   ? db.prepare(priorSql).bind(date, sectorParam)
                   : db.prepare(priorSql).bind(date);
@@ -2868,7 +2867,15 @@ export default {
 
               let inflow = 0;
               let outflow = 0;
+              let bankExpense = 0;
               for (const e of entries) {
+                if (e.reference_no === 'EXPENSE_LEDGER') {
+                  if (e.is_test_draft) continue;
+                  if (e.payment_mode === 'BANK') {
+                    bankExpense = addMoney(bankExpense, e.amount);
+                    continue;
+                  }
+                }
                 if (e.entry_type === 'INFLOW') inflow = addMoney(inflow, e.amount);
                 else outflow = addMoney(outflow, e.amount);
               }
@@ -2879,6 +2886,7 @@ export default {
                 entries,
                 total_inflow: inflow,
                 total_outflow: outflow,
+                bank_expense: bankExpense,
                 closing_balance: closing,
               });
             }
@@ -2887,6 +2895,7 @@ export default {
 
           if (request.method === 'POST') {
             const body = await request.json();
+            if (body.reference_no === 'EXPENSE_LEDGER') return sendJson({ success: false, error: 'খরচের লেজার থেকে এই এন্ট্রি যোগ করুন।' }, 409);
             const isTest = body.is_test_draft ? 1 : 0;
             const sector = body.sector || 'mustard';
             if (db) {
@@ -2959,6 +2968,7 @@ export default {
               return sendJson({ success: false, error: 'ক্যাশ বুক এন্ট্রি পাওয়া যায়নি' }, 404);
             }
 
+            if (existing.reference_no === 'EXPENSE_LEDGER') return sendJson({ success: false, error: 'এই এন্ট্রি পরিচালন খরচের খাতা থেকে সম্পাদনা করুন।' }, 409);
             const newDate = body.entry_date || body.date || existing.entry_date;
             const newType = body.entry_type || body.type || existing.entry_type;
             const newCategory = body.category || existing.category;
@@ -3027,6 +3037,7 @@ export default {
           const id = cashbookIdMatch ? parseInt(cashbookIdMatch[1], 10) : parseInt(url.searchParams.get('id') || '0', 10);
           if (db) {
             const cb = await db.prepare('SELECT * FROM cashbook WHERE id = ? AND COALESCE(is_deleted, 0) = 0').bind(id).first();
+            if (cb?.reference_no === 'EXPENSE_LEDGER') return sendJson({ success: false, error: 'এই এন্ট্রি পরিচালন খরচের খাতা থেকে মুছুন।' }, 409);
             if (cb) {
               await putInRecycleBin(db, {
                 module_type: 'cashbook',
@@ -3077,137 +3088,11 @@ export default {
         }
 
         // --- EXPENSES ---
-        if (url.pathname === '/api/expenses') {
-          const sectorParam = url.searchParams.get('sector');
-          const isSectorScoped = Boolean(sectorParam && sectorParam !== 'all');
-
-          if (request.method === 'GET') {
-            if (db) {
-              const expSql = isSectorScoped
-                ? 'SELECT * FROM expenses WHERE COALESCE(is_deleted, 0) = 0 AND (sector = ? OR sector = "general" OR sector IS NULL) ORDER BY id DESC LIMIT 100'
-                : 'SELECT * FROM expenses WHERE COALESCE(is_deleted, 0) = 0 ORDER BY id DESC LIMIT 100';
-              const expStmt = isSectorScoped ? db.prepare(expSql).bind(sectorParam) : db.prepare(expSql);
-              const { results } = await expStmt.all();
-              return sendJson(results);
-            }
-            let list = inMemoryStore.expenses.filter(e => !e.is_deleted);
-            if (isSectorScoped) {
-              list = list.filter(e => !e.sector || e.sector === sectorParam || e.sector === 'general');
-            }
-            return sendJson(list);
-          }
-          if (request.method === 'POST') {
-            const body = await request.json();
-            const amt = roundMoney(body.amount);
-            const isTest = body.is_test_draft ? 1 : 0;
-            const expDate = body.expense_date || new Date().toISOString().split('T')[0];
-            const sector = body.sector || 'general';
-
-            const catMap = {
-              'আপ্যায়ন': 'FOOD_ENTERTAINMENT',
-              'চা-নাস্তা': 'FOOD_ENTERTAINMENT',
-              'নাস্তা': 'FOOD_ENTERTAINMENT',
-              'খাবার': 'FOOD_ENTERTAINMENT',
-              'লেবার': 'LABOR',
-              'লেবার বিল': 'LABOR',
-              'মজুরি': 'LABOR',
-              'ভাড়া': 'RENT',
-              'দোকান ভাড়া': 'RENT',
-              'বিদ্যুৎ': 'ELECTRICITY',
-              'বিদ্যুৎ বিল': 'ELECTRICITY',
-              'বেতন': 'SALARY',
-              'কর্মচারী বেতন': 'SALARY',
-              'পরিবহন': 'TRANSPORT',
-              'গাড়ি ভাড়া': 'TRANSPORT',
-              'মেরামত': 'REPAIR',
-              'ট্যাক্স': 'TAX_LEGAL',
-              'অন্যান্য': 'MISC',
-            };
-            const validCats = ['RENT', 'ELECTRICITY', 'SALARY', 'LABOR', 'FOOD_ENTERTAINMENT', 'TRANSPORT', 'REPAIR', 'TAX_LEGAL', 'MISC'];
-            const expCat = catMap[body.category] || (validCats.includes(body.category) ? body.category : 'MISC');
-
-            if (db) {
-              const expRes = await db.prepare(`
-                INSERT INTO expenses (expense_date, category, amount, paid_to, payment_mode, sector, is_test_draft, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-              `).bind(expDate, expCat, amt, body.paid_to || 'অন্যান্য', body.payment_mode || 'CASH', sector, isTest, body.notes || '').run();
-              const newId = expRes.meta?.last_row_id;
-
-              if (body.payment_mode !== 'BANK') {
-                await db.prepare(`
-                  INSERT INTO cashbook (entry_date, entry_type, category, amount, payment_mode, sector, is_test_draft, description)
-                  VALUES (?, 'OUTFLOW', 'EXPENSE', ?, 'CASH', ?, ?, ?)
-                `).bind(expDate, amt, sector, isTest, `পরিচালন খরচ: ${expCat} (${body.paid_to || ''})`).run().catch(() => null);
-              }
-              return sendJson({ success: true, id: newId, amount: amt }, 201);
-            }
-            const newExp = { id: inMemoryStore.expenses.length + 1, ...body, category: expCat, amount: amt, sector, is_test_draft: isTest };
-            inMemoryStore.expenses.push(newExp);
-            return sendJson({ success: true, id: newExp.id, amount: amt }, 201);
-          }
+        if (/^\/api\/(expenses|expense-accounts)(?:\/|$)/.test(url.pathname) && incomingPin !== activePin) {
+          return sendJson({ success: false, error: 'খরচের খাতা খুলতে সঠিক পিন প্রয়োজন।' }, 401);
         }
-
-        const expenseIdMatch = url.pathname.match(/^\/api\/expenses\/(\d+)$/);
-        if (
-          (expenseIdMatch && (request.method === 'DELETE' || request.method === 'POST')) ||
-          (url.pathname === '/api/expenses' && request.method === 'DELETE')
-        ) {
-          const id = expenseIdMatch ? parseInt(expenseIdMatch[1], 10) : parseInt(url.searchParams.get('id') || '0', 10);
-          if (db) {
-            const exp = await db.prepare('SELECT * FROM expenses WHERE id = ? AND COALESCE(is_deleted, 0) = 0').bind(id).first();
-            if (exp) {
-              await putInRecycleBin(db, {
-                module_type: 'expense',
-                module_label: 'পরিচালন খরচ',
-                original_id: exp.id,
-                title: `${exp.paid_to || ''} (${exp.category})`,
-                amount: exp.amount || 0,
-                sector: exp.sector || 'general',
-                payload: { expense: exp }
-              });
-              await db.batch([
-                db.prepare("UPDATE cashbook SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP WHERE category = 'EXPENSE' AND amount = ? AND entry_date = ?").bind(exp.amount, exp.expense_date),
-                db.prepare("UPDATE expenses SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?").bind(id)
-              ]);
-            }
-            return sendJson({ success: true, message: 'খরচ রেকর্ড মুছে ফেলা হয়েছে' });
-          }
-          const idx = inMemoryStore.expenses.findIndex(e => e.id === id && !e.is_deleted);
-          if (idx !== -1) {
-            const exp = inMemoryStore.expenses[idx];
-            exp.is_deleted = 1;
-            putInRecycleBin(null, {
-              module_type: 'expense',
-              module_label: 'পরিচালন খরচ',
-              original_id: exp.id,
-              title: `${exp.paid_to || ''} (${exp.category})`,
-              amount: exp.amount || 0,
-              sector: exp.sector || 'general',
-              payload: { expense: exp }
-            });
-          }
-          return sendJson({ success: true, message: 'খরচ রেকর্ড মুছে ফেলা হয়েছে' });
-        }
-        if (expenseIdMatch && request.method === 'PUT') {
-          const id = parseInt(expenseIdMatch[1], 10);
-          const body = await request.json();
-          if (db) {
-            await db.prepare(`
-              UPDATE expenses SET
-                expense_date = COALESCE(?, expense_date),
-                category = COALESCE(?, category),
-                amount = COALESCE(?, amount),
-                paid_to = COALESCE(?, paid_to),
-                payment_mode = COALESCE(?, payment_mode),
-                notes = COALESCE(?, notes),
-                updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?
-            `).bind(body.expense_date, body.category, body.amount, body.paid_to, body.payment_mode, body.notes, id).run();
-            const updated = await db.prepare('SELECT * FROM expenses WHERE id = ?').bind(id).first();
-            return sendJson(updated);
-          }
-          return sendJson(body);
-        }
+        const expenseResponse = await handleExpenseLedger({ db, url, request, sendJson, putInRecycleBin, inMemoryStore });
+        if (expenseResponse) return expenseResponse;
 
         // --- NOTES ---
         if (url.pathname === '/api/notes') {
@@ -3556,12 +3441,15 @@ export default {
               } else if (item.module_type === 'expense') {
                 const exp = payload.expense || payload;
                 if (exp && exp.id) {
-                  const unsoft = await db.prepare('UPDATE expenses SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(exp.id).run().catch(() => null);
-                  if (!unsoft || unsoft.meta?.changes === 0) {
+                  const unsoft = await db.prepare('UPDATE expenses SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(exp.id).run();
+                  if (!unsoft.meta?.changes) {
+                    if (exp.posting_key || exp.account_id || exp.category_override) {
+                      return sendJson({ success: false, error: 'মূল খরচের রেকর্ড নেই। স্বয়ংক্রিয় পুনরুদ্ধারে টাকার হিসাব পরিবর্তন করা হয়নি।' }, 409);
+                    }
                     await db.prepare(`
-                      INSERT OR REPLACE INTO expenses (id, expense_date, category, amount, paid_to, payment_mode, is_test_draft, notes, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                    `).bind(exp.id, exp.expense_date, exp.category, exp.amount, exp.paid_to || '', exp.payment_mode || 'CASH', exp.is_test_draft || 0, exp.notes || '').run().catch(() => null);
+                      INSERT INTO expenses (id,expense_date,category,amount,paid_to,payment_mode,is_test_draft,notes,sector,is_deleted)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    `).bind(exp.id,exp.expense_date,exp.category,exp.amount,exp.paid_to || '',exp.payment_mode || 'CASH',exp.is_test_draft || 0,exp.notes || '',exp.sector || 'general').run();
                   }
                 }
               } else if (item.module_type === 'note') {
@@ -3632,7 +3520,7 @@ export default {
             monthlyGp = monthlySales?.gp || 0;
 
             const mExpSql = isSectorScoped
-              ? "SELECT COALESCE(SUM(amount), 0) as s FROM expenses WHERE expense_date >= ? AND expense_date <= ? AND (sector = ? OR sector = 'general') AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
+              ? "SELECT COALESCE(SUM(amount), 0) as s FROM expenses WHERE expense_date >= ? AND expense_date <= ? AND (sector = ? OR sector = 'general' OR sector IS NULL) AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0"
               : "SELECT COALESCE(SUM(amount), 0) as s FROM expenses WHERE expense_date >= ? AND expense_date <= ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0";
             const mExpStmt = isSectorScoped
               ? db.prepare(mExpSql).bind(monthStart, today, sectorParam)
@@ -3710,12 +3598,12 @@ export default {
             `).bind(startDate, endDate).first();
 
             const expSql = isSectorScoped
-              ? `SELECT category, SUM(amount) as total_amount
-                 FROM expenses WHERE expense_date >= ? AND expense_date <= ? AND (sector = ? OR sector = 'general' OR sector IS NULL)
-                 GROUP BY category`
-              : `SELECT category, SUM(amount) as total_amount
-                 FROM expenses WHERE expense_date >= ? AND expense_date <= ?
-                 GROUP BY category`;
+              ? `SELECT COALESCE(category_override, category) AS category, SUM(amount) as total_amount
+                 FROM expenses WHERE expense_date >= ? AND expense_date <= ? AND COALESCE(is_deleted,0)=0 AND COALESCE(is_test_draft,0)=0 AND (sector = ? OR sector = 'general' OR sector IS NULL)
+                 GROUP BY COALESCE(category_override,category)`
+              : `SELECT COALESCE(category_override, category) AS category, SUM(amount) as total_amount
+                 FROM expenses WHERE expense_date >= ? AND expense_date <= ? AND COALESCE(is_deleted,0)=0 AND COALESCE(is_test_draft,0)=0
+                 GROUP BY COALESCE(category_override,category)`;
             const expStmt = isSectorScoped
               ? db.prepare(expSql).bind(startDate, endDate, sectorParam)
               : db.prepare(expSql).bind(startDate, endDate);
@@ -3749,6 +3637,7 @@ export default {
 
         // --- SYSTEM (Settings, Backup, Purge) ---
         if (url.pathname === '/api/system/settings') {
+          if (!activePin || incomingPin !== activePin) return sendJson({ success: false, error: 'সেটিংসের জন্য বর্তমান PIN প্রয়োজন।' }, 401);
           if (request.method === 'GET') {
             const map = {};
             if (db) {
@@ -3761,9 +3650,8 @@ export default {
             } else {
               Object.assign(map, inMemoryStore.settings);
             }
-            const activePin = await getActivePin(db);
-            map.app_pin = activePin;
-            map.app_security_pin = activePin;
+            delete map.app_pin;
+            delete map.app_security_pin;
             return sendJson(map);
           }
           if (request.method === 'POST') {
@@ -3777,7 +3665,7 @@ export default {
                 return sendJson({ success: false, error: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' }, 400);
               }
               await updateActivePinInDB(db, normPin);
-              return sendJson({ success: true, activePin: normPin });
+              return sendJson({ success: true });
             }
 
             if (db) {
@@ -3794,33 +3682,14 @@ export default {
           return sendJson({ version: '1.5.0 PRO' });
         }
 
-        // Complete JSON Database Snapshot Backup
+        // Authenticated business-data snapshot; excludes account credentials.
         if (url.pathname === '/api/system/backup' && request.method === 'POST') {
-          let snapshot = {};
-          if (db) {
-            snapshot = {
-              exported_at: new Date().toISOString(),
-              version: '1.5.0 PRO',
-              commodities: (await db.prepare('SELECT * FROM commodities').all()).results,
-              parties: (await db.prepare('SELECT * FROM parties').all()).results,
-              purchases: (await db.prepare('SELECT * FROM purchases').all()).results,
-              sales: (await db.prepare('SELECT * FROM sales').all()).results,
-              stock_adjustments: (await db.prepare('SELECT * FROM stock_adjustments').all()).results,
-              party_ledger: (await db.prepare('SELECT * FROM party_ledger').all()).results,
-              cashbook: (await db.prepare('SELECT * FROM cashbook').all()).results,
-              expenses: (await db.prepare('SELECT * FROM expenses').all()).results,
-              notes: (await db.prepare('SELECT * FROM notes').all()).results,
-              app_settings: (await db.prepare('SELECT * FROM app_settings').all()).results,
-            };
-          } else {
-            snapshot = { ...inMemoryStore, exported_at: new Date().toISOString() };
+          if (!incomingPin || incomingPin !== activePin) {
+            return sendJson({ success:false, error:'ব্যাকআপের জন্য সঠিক অ্যাপ পিন প্রয়োজন।' },401);
           }
-          return sendJson({
-            success: true,
-            filePath: 'maha_enterprise_cloud_backup.xlsx',
-            message: 'ক্লাউড ও লোকাল ব্যাকআপ সফলভাবে সংরক্ষিত হয়েছে',
-            backup: snapshot,
-          });
+          if (!db) return sendJson({ success:false, error:'ডাটাবেস সংযুক্ত নেই।' },503);
+          const snapshot = await createDatabaseSnapshot(db);
+          return sendJson({ success:true, filePath:'maha-database-snapshot.json', message:'ব্যাকআপ তৈরি হয়েছে।', backup:snapshot });
         }
 
         // Trigger live Telegram Excel Backup (POST /api/backup/telegram or GET /api/backup/telegram)
@@ -3859,16 +3728,31 @@ export default {
           }
         }
 
-        // Restore JSON Database Snapshot
+        // Restore missing records only: no live row is deleted or overwritten.
         if (url.pathname === '/api/system/restore' && request.method === 'POST') {
-          const body = await request.json();
-          if (body.backup && db) {
-            const data = body.backup;
-            // Clear & reload
-            await db.exec('DELETE FROM sales; DELETE FROM purchases; DELETE FROM party_ledger; DELETE FROM cashbook; DELETE FROM expenses; DELETE FROM stock_adjustments;');
-            return sendJson({ success: true, message: 'ডাটাবেজ সফলভাবে রিস্টোর সম্পন্ন হয়েছে' });
+          if (!incomingPin || incomingPin !== activePin) {
+            return sendJson({ success:false, error:'রিস্টোরের জন্য সঠিক অ্যাপ পিন প্রয়োজন।' },401);
           }
-          return sendJson({ success: true, message: 'রিস্টোর সফল (মক মোড)' });
+          if (!db) return sendJson({ success:false, error:'ডাটাবেস সংযুক্ত নেই।' },503);
+          const raw = await request.text();
+          if (new TextEncoder().encode(raw).length > MAX_SNAPSHOT_BYTES + 1024) {
+            return sendJson({ success:false, error:'স্ন্যাপশটের সীমা ৮৫০ KB। কোনো ডেটা বদলায়নি।' },413);
+          }
+          let body;
+          try { body = JSON.parse(raw); }
+          catch { return sendJson({ success:false, error:'সঠিক JSON স্ন্যাপশট দিন।' },400); }
+          try {
+            const inserted = await recoverDatabaseSnapshot(db, body?.backup);
+            const message = inserted ? `${toBnDigits(inserted)}টি অনুপস্থিত রেকর্ড পুনরুদ্ধার হয়েছে। বিদ্যমান ডেটা অপরিবর্তিত।` : 'সব রেকর্ড আগে থেকেই আছে। কোনো ডেটা বদলায়নি।';
+            return sendJson({ success:true, inserted, message });
+          } catch (error) {
+            if (error instanceof SnapshotInputError) return sendJson({ success:false,error:error.message },400);
+            if (/malformed JSON|constraint/i.test(error.message)) {
+              return sendJson({ success:false,error:'স্ন্যাপশটের সঙ্গে বর্তমান ডেটার অমিল আছে। রিস্টোর বাতিল হয়েছে; কোনো ডেটা বদলায়নি।' },409);
+            }
+            console.error('[Snapshot restore]', error.message);
+            return sendJson({ success:false,error:'রিস্টোর সম্পন্ন হয়নি। কোনো ডেটা বদলায়নি।' },500);
+          }
         }
 
         // Check & Purge Test Drafts

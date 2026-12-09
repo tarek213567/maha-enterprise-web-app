@@ -384,7 +384,7 @@ export async function downloadStyledExcelBackup(snapshotData?: any): Promise<{
   // Initialize ExcelJS Workbook
   const wb = new ExcelJS.Workbook();
   wb.creator = 'মাহা এন্টারপ্রাইজ (Maha Enterprise)';
-  wb.lastModifiedBy = 'আল জাবির সরকার';
+  wb.lastModifiedBy = 'Maha Enterprise';
   wb.created = now;
   wb.modified = now;
 

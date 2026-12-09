@@ -364,7 +364,7 @@ export async function generateRoyalExcelBuffer(db) {
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'মাহা এন্টারপ্রাইজ (Maha Enterprise)';
-  wb.lastModifiedBy = 'আল জাবির সরকার';
+  wb.lastModifiedBy = 'Maha Enterprise';
   wb.created = now;
   wb.modified = now;
 
@@ -1008,7 +1008,7 @@ export async function generateRoyalExcelBuffer(db) {
     row.values = [
       toBnDigits(idx + 1),
       e.expense_date || '',
-      e.category || 'পরিচালন ব্যয়',
+      e.category_override === 'GADDI' ? 'গদি খরচ' : (e.category || 'পরিচালন ব্যয়'),
       e.description || '',
       formatTakaBn(e.amount || 0),
       e.payment_method || 'নগদ ক্যাশ',
@@ -1099,9 +1099,9 @@ export async function sendExcelBackupToTelegram(env, triggerType = 'AUTO_SCHEDUL
     console.warn('[Telegram settings read]:', e);
   }
 
-  // Hardcoded verified fallbacks
-  botToken = botToken || '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk';
-  chatId = chatId || '1904683489';
+  if (!botToken || !chatId) {
+    return { success: false, message: 'Telegram ব্যাকআপের জন্য Cloudflare বা সংরক্ষিত সেটিংস দরকার।' };
+  }
 
   const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
   let fileName = `Maha_Enterprise_Backup_${new Date().toISOString().slice(0, 10)}.xlsx`;

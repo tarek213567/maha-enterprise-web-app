@@ -1,3 +1,4 @@
+import { useBusinessIdentity } from '../../hooks/useBusinessContact';
 import React, { useState } from 'react';
 import { Printer, X, FileText, CheckCircle, MapPin, Phone } from 'lucide-react';
 import { Sale } from '../../types';
@@ -12,6 +13,7 @@ interface PrintableInvoiceProps {
 }
 
 export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale, onClose }) => {
+  const { contact, proprietor } = useBusinessIdentity();
   const [paperSize, setPaperSize] = useState<'A4' | 'A5'>('A5');
   const [mode, setMode] = useState<'INVOICE' | 'CHALLAN'>('INVOICE');
 
@@ -126,7 +128,7 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale, onClos
                     মাহা এন্টারপ্রাইজ
                   </h1>
                   <p className="text-xs sm:text-sm font-bold text-slate-800">
-                    মোঃ আব্দুর রশিদ সরকার এন্ড সন্স
+                    {proprietor}
                   </p>
                 </div>
               </div>
@@ -136,8 +138,7 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale, onClos
               </p>
               <div className="flex items-center justify-center gap-4 text-xs font-semibold text-slate-700 mt-0.5">
                 <span>চাচকৈড় বাজার, গুরুদাসপুর, নাটোর</span>
-                <span>•</span>
-                <span>মোবাইল: 01711054499, 01711703241</span>
+                {contact && <span>মোবাইল: {contact}</span>}
               </div>
             </div>
 

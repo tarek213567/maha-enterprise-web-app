@@ -1,3 +1,4 @@
+import { useBusinessContact } from '../../hooks/useBusinessContact';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Wheat,
@@ -34,6 +35,7 @@ interface PurchasesViewProps {
 }
 
 export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialMode }) => {
+  const contact = useBusinessContact();
   const { activeSector, isJute } = useSector();
 
   // Commodities & Purchases State
@@ -980,7 +982,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialMode }) => 
                   {APP_CONFIG.tagline}
                 </p>
                 <p className="text-[10px] text-slate-600">
-                  {APP_CONFIG.location} | ফোন: {APP_CONFIG.contacts}
+                  {APP_CONFIG.location}{contact && ` | ফোন: ${contact}`}
                 </p>
                 <div className="mt-2 inline-block px-3 py-0.5 rounded border border-slate-800 text-[11px] font-bold uppercase tracking-wider bg-slate-100">
                   কৃষক ও ব্যাপারী শস্য ক্রয় চালান

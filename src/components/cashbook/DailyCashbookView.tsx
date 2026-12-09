@@ -32,6 +32,7 @@ export const DailyCashbookView: React.FC = () => {
   const [entries, setEntries] = useState<CashbookEntry[]>([]);
   const [totalInflow, setTotalInflow] = useState<number>(0);
   const [totalOutflow, setTotalOutflow] = useState<number>(0);
+  const [bankExpense, setBankExpense] = useState<number>(0);
   const [closingBalance, setClosingBalance] = useState<number>(0);
 
   // Drawer Reconciliation State
@@ -90,6 +91,7 @@ export const DailyCashbookView: React.FC = () => {
       setEntries(data.entries || []);
       setTotalInflow(data.total_inflow || 0);
       setTotalOutflow(data.total_outflow || 0);
+      setBankExpense(data.bank_expense || 0);
       setClosingBalance(data.closing_balance || 0);
     } catch (e) {
       console.error(e);
@@ -476,6 +478,7 @@ export const DailyCashbookView: React.FC = () => {
             -{formatBanglaCurrency(totalOutflow, isBn, true)}
           </p>
           <span className="text-[11px] text-rose-600 dark:text-rose-500 font-medium mt-1">ক্রয়, পাওনা ও ব্যয়</span>
+          {bankExpense > 0 && <span className="text-xs">ব্যাংক থেকে পরিচালন খরচ (নগদে অন্তর্ভুক্ত নয়): {formatBanglaCurrency(bankExpense)}</span>}
         </div>
 
         {/* 4. Closing Cash */}
@@ -647,7 +650,7 @@ export const DailyCashbookView: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-2 px-3 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                        {e.reference_no === 'EXPENSE_LEDGER' ? <span className="text-xs">খরচের খাতা থেকে পরিচালিত</span> : <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleOpenEditRow(e)}
@@ -666,7 +669,7 @@ export const DailyCashbookView: React.FC = () => {
                             <Trash2 className="w-3 h-3" />
                             <span>ডিলিট</span>
                           </button>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                   );
@@ -967,7 +970,7 @@ export const DailyCashbookView: React.FC = () => {
                   type="text"
                   value={editRowPartyName}
                   onChange={(e) => setEditRowPartyName(e.target.value)}
-                  placeholder="যেমন: মোঃ করিম বেপারী"
+                  placeholder="পার্টি বা প্রাপকের নাম"
                   className="w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>

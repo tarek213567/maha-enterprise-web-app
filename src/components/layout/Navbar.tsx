@@ -1,3 +1,4 @@
+import { useBusinessIdentity } from '../../hooks/useBusinessContact';
 import React from 'react';
 import {
   LayoutDashboard,
@@ -36,6 +37,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { theme, isDark, digitMode, toggleTheme, toggleDigitMode } = useTheme();
 
+  const { contact, proprietor } = useBusinessIdentity();
   const navItems = [
     { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
     { id: 'purchases', label: 'ক্রয় / স্টক-ইন', icon: ShoppingCart },
@@ -71,7 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-emerald-200">
-                প্রোপ্রাইটর: মোঃ আব্দুর রশিদ সরকার এন্ড সন্স
+                {proprietor && `প্রোপ্রাইটর: ${proprietor}`}
               </p>
             </div>
           </div>
@@ -82,12 +84,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span>চাঁচকৈড় বাজার, গুরুদাসপুর, নাটোর</span>
             </div>
-            <div className="hidden md:flex items-center gap-2">
+            {contact && <div className="hidden md:flex items-center gap-2">
               <Phone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>আলজাবির: <strong className="text-white">01711054499</strong></span>
-              <span>|</span>
-              <span>আব্দুর রশিদ: <strong className="text-white">01711703241</strong></span>
-            </div>
+              <span>{contact}</span>
+            </div>}
 
             {/* Offline badge */}
             <div className="flex items-center gap-1 bg-emerald-950/80 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800">

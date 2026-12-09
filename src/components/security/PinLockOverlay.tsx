@@ -17,19 +17,11 @@ export const PinLockOverlay: React.FC = () => {
     const candidateEn = toEnglishDigits(candidate).trim();
     const activePin = getActivePin();
 
-    let isValid = candidateEn === activePin;
-
-    // If local comparison fails, check remote backend in case PIN was changed on another device/session
-    if (!isValid) {
-      try {
-        const remoteValid = await dbService.auth.verifyPin(candidateEn);
-        if (remoteValid) {
-          isValid = true;
-        }
-      } catch (e) {
-        // network or offline, keep isValid false
-      }
-    }
+    const isValid = /^\d{4}$/.test(candidateEn) && (
+      !window.api && !navigator.onLine
+        ? Boolean(activePin && candidateEn === activePin)
+        : await dbService.auth.verifyPin(candidateEn)
+    );
 
     if (isValid) {
       setUnlockedSuccess(true);

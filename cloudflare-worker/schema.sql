@@ -260,10 +260,8 @@ CREATE TABLE IF NOT EXISTS settings (
 
 -- Default seeds for Parties (Walk-in & Standard Parties)
 INSERT OR IGNORE INTO parties (id, name, phone, address, party_type, sector, opening_balance, current_balance, notes, is_active, is_pinned) VALUES
-(1, 'সাধারণ বিক্রেতা', '০১৭০০-০০০০০০', 'চাচকৈড় বাজার, গুরুদাসপুর', 'SUPPLIER', 'mustard', 0, 0, 'সাধারণ নগদ বিক্রেতা ও কৃষক', 1, 1),
-(2, 'সাধারণ খুচরা ক্রেতা', '০১৭০০-০০০০০০', 'চাচকৈড় বাজার, গুরুদাসপুর', 'BUYER', 'mustard', 0, 0, 'সাধারণ নগদ ক্রেতা ও পাইকার', 1, 1),
-(3, 'মোঃ করিম বেপারী', '01712345678', 'চলনবিল, গুরুদাসপুর', 'SUPPLIER', 'mustard', -25000, -25000, 'রবি শস্য সরবরাহকারী বেপারী', 1, 0),
-(4, 'রহমান ট্রেডার্স (মিল মালিক)', '01819876543', 'ঈশ্বরদী, পাবনা', 'BUYER', 'mustard', 145000, 145000, 'রাইস মিল ও পাইকারি খরিদ্দার', 1, 0);
+(1, 'সাধারণ বিক্রেতা', '', '', 'SUPPLIER', 'mustard', 0, 0, 'সাধারণ নগদ বিক্রেতা ও কৃষক', 1, 1),
+(2, 'সাধারণ খুচরা ক্রেতা', '', '', 'BUYER', 'mustard', 0, 0, 'সাধারণ নগদ ক্রেতা ও পাইকার', 1, 1);
 
 -- Default seeds for Commodities (Multi-Sector Presets: Jute, Maize, Mustard)
 INSERT OR IGNORE INTO commodities (id, name_bn, name_en, sector, default_bag_weight_kg, current_stock_kg, current_stock_bags, current_wac_per_kg, current_wac_per_mon, notes) VALUES
@@ -279,24 +277,24 @@ INSERT OR IGNORE INTO commodities (id, name_bn, name_en, sector, default_bag_wei
 -- Initial settings
 INSERT OR IGNORE INTO app_settings (key, value) VALUES
 ('org_name', 'মাহা এন্টারপ্রাইজ'),
-('proprietor', 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স'),
-('contacts', 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241'),
+
+
 ('location', 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
 ('auto_backup_on_exit', 'true'),
 ('mon_kg_rate', '40'),
-('app_security_pin', '5555'),
-('app_pin', '5555'),
+
+
 ('theme_mode', 'obsidian-gold');
 
 INSERT OR IGNORE INTO settings (key, value) VALUES
 ('org_name', 'মাহা এন্টারপ্রাইজ'),
-('proprietor', 'মোঃ আব্দুর রশিদ সরকার এন্ড সন্স'),
-('contacts', 'আলজাবির: 01711054499 | আব্দুর রশিদ: 01711703241'),
+
+
 ('location', 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
 ('auto_backup_on_exit', 'true'),
 ('mon_kg_rate', '40'),
-('app_security_pin', '5555'),
-('app_pin', '5555'),
+
+
 ('theme_mode', 'obsidian-gold');
 -- 11. Cloud Backup Logs (Telegram & Server Backups)
 CREATE TABLE IF NOT EXISTS backup_logs (
@@ -310,14 +308,6 @@ CREATE TABLE IF NOT EXISTS backup_logs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backup_logs_created_at ON backup_logs(created_at DESC);
-
-INSERT OR IGNORE INTO app_settings (key, value) VALUES
-('telegram_bot_token', '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk'),
-('telegram_chat_id', '1904683489');
-
-INSERT OR IGNORE INTO settings (key, value) VALUES
-('telegram_bot_token', '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk'),
-('telegram_chat_id', '1904683489');
 
 -- 12. Bangladeshi Bulk SMS Gateway Logs & Configuration
 CREATE TABLE IF NOT EXISTS sms_logs (
