@@ -23,11 +23,12 @@ try {
     ],
     openingDue:50,totalInflow:100,totalInvoices:150,netDue:100,
   };
-  const view = (d, loading=false) => renderToStaticMarkup(React.createElement(CustomerStatementSheet, {data:d,loading,onEdit(){}}));
+  const view = (d, loading=false) => renderToStaticMarkup(React.createElement(CustomerStatementSheet, {customerName:'নমুনা গ্রাহক',data:d,loading,onEdit(){}}));
   const markup = view(data);
-  for (const token of ['colSpan="3"','colSpan="5"','জমা','খরচ / কেনাকাটা','ব্যাংক','ধান','পাট','প্রারম্ভিক জের','পরিমাণ','অবশিষ্ট বকেয়া','মোট জমা','মোট খরচ','&lt;tag&gt;','এডিট']) assert.ok(markup.includes(token),token);
+  for (const token of ['colSpan="3"','colSpan="5"','জমা','খরচ','ব্যাংক','ধান','পাট','প্রারম্ভিক জের','পরিমাণ','অবঃ টাকা','মোট জমা','মোট খরচ','&lt;tag&gt;','নমুনা গ্রাহক','(100.0)','sheet-name','sheet-deposit','এডিট']) assert.ok(markup.includes(token),token);
   assert.ok(markup.indexOf('ধান')<markup.indexOf('পাট'));
   assert.doesNotMatch(markup,/OTHER-INVOICE|NONNUMERIC/);
+  assert.equal((markup.match(/class="sheet-empty"/g)||[]).length,29);
   assert.equal((markup.match(/aria-label="সম্পাদনা করুন:/g)||[]).length,3);
   const empty = view({...data,payments:[],invoices:[],openingDue:0,netDue:0,totalInvoices:0,totalInflow:0});
   assert.match(empty,/কোনো লেনদেন নেই/);

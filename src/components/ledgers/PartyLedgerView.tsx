@@ -27,6 +27,7 @@ import {
 import { Party, LedgerEntry } from '../../types';
 import { dbService } from '../../services/api';
 import { CustomerStatementSheet, type EditableStatementRow } from './CustomerStatementSheet';
+import './customerStatementSheet.css';
 import { toBnDigits, formatBanglaCurrency, formatDate, parseSmartNumber, toBengaliDigits, toEnglishDigits, formatTaka, formatTakaBn } from '../../utils/bengaliNumbers';
 import { CustomerExcelImportModal } from '../common/CustomerExcelImportModal';
 import { ENABLE_EXCEL_IMPORT } from '../../config/featureFlags';
@@ -73,6 +74,7 @@ export const PartyLedgerView: React.FC = () => {
   // Royal Excel Ledger State
   const isWebLedger = typeof window !== 'undefined' && !window.api;
   const [statementViewMode, setStatementViewMode] = useState<'EXCEL' | 'COLUMNS'>(() => isWebLedger ? 'COLUMNS' : 'EXCEL');
+  const isWorkbookView = isWebLedger && statementViewMode === 'COLUMNS';
   const statementRequest = useRef(0);
   const savingRowGuard = useRef(false);
   const webEditorRef = useRef<HTMLFormElement | null>(null);
@@ -1067,6 +1069,16 @@ export const PartyLedgerView: React.FC = () => {
       {statementCustomer && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 border-2 border-emerald-600 dark:border-emerald-500/60 rounded-2xl max-w-7xl w-full shadow-2xl flex flex-col max-h-[94vh] overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
+            {isWorkbookView ? (
+              <div className="flex shrink-0 items-center justify-between gap-1 border-b border-neutral-700 bg-neutral-900 px-2 py-1.5 text-[11px] text-white print:hidden">
+                <span className="font-bold">লেজার স্টেটমেন্ট</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button type="button" className="rounded border border-neutral-600 px-2 py-1" onClick={() => setStatementViewMode('EXCEL')}>বিস্তারিত</button>
+                  <button type="button" onClick={() => dbService.system.print()} className="rounded border border-neutral-600 px-2 py-1">প্রিন্ট</button>
+                  <button type="button" onClick={closeStatement} aria-label="স্টেটমেন্ট বন্ধ করুন" className="rounded border border-neutral-600 px-2 py-1"><X className="h-4 w-4" /></button>
+                </div>
+              </div>
+            ) : <>
             {/* 1. TOP ROYAL EMERALD GREEN & GOLD BANNER */}
             <div className="bg-[#047857] text-white p-4 sm:p-5 border-b-4 border-[#fbbf24] shadow-md">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1241,8 +1253,9 @@ export const PartyLedgerView: React.FC = () => {
               </div>
             </div>
 
+            </>}
             {/* 3. MAIN TABLE BODY */}
-            <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/40">
+            <div className={isWorkbookView ? 'flex-1 overflow-y-auto bg-black text-white' : 'flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/40'}>
               {isWebLedger && webEditRow && (
                 <form ref={webEditorRef} className="mb-4 space-y-2 rounded-xl border border-amber-400 bg-white p-3 text-xs text-slate-900 dark:bg-slate-900 dark:text-slate-100 print:hidden"
                   onSubmit={e => { e.preventDefault(); void handleSaveWebRow(); }}>
@@ -1491,7 +1504,7 @@ export const PartyLedgerView: React.FC = () => {
                   </table>
                 </div>
               ) : (
-                isWebLedger ? <CustomerStatementSheet data={statementData} loading={loadingEntries} onEdit={handleStartEditRow} /> : (
+                isWebLedger ? <CustomerStatementSheet customerName={statementCustomer.name} data={statementData} loading={loadingEntries} onEdit={handleStartEditRow} /> : (
                 /* ======================================================== */
                 /* TRADITIONAL DUAL SIDE-BY-SIDE TABLES (CRASH-PROOF)      */
                 /* ======================================================== */
@@ -1629,7 +1642,7 @@ export const PartyLedgerView: React.FC = () => {
             </div>
 
             {/* 4. MODAL FOOTER EQUATION BAR */}
-            <div className="bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
+            {!isWorkbookView && <div className="bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 flex-wrap font-medium text-slate-700 dark:text-slate-300">
                 <span className="text-slate-500 dark:text-slate-400">প্রারম্ভিক বকেয়া:</span>
                 <strong className="text-slate-900 dark:text-white font-mono">{formatTakaBn(statementData?.openingDue || 0, true)}</strong>
@@ -1663,7 +1676,7 @@ export const PartyLedgerView: React.FC = () => {
                   বন্ধ করুন
                 </button>
               </div>
-            </div>
+            </div>}
           </div>
         </div>,
         document.body
