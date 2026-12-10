@@ -1,6 +1,7 @@
 import { createDatabaseSnapshot, recoverDatabaseSnapshot, SnapshotInputError, MAX_SNAPSHOT_BYTES } from './databaseSnapshot.js';
 import { initializeExpenseLedger, handleExpenseLedger } from './expenseLedger.js';
 import { prepareCustomers, saveCustomerImport } from './customerExcelImport.js';
+import { editCustomerStatementEntry, enrichStatementEntries, isStatementCustomer } from './customerStatementEdit.js';
 import { sendExcelBackupToTelegram, generateRoyalExcelBuffer } from './royalExcelBackup.js';
 import {
   normalizeBdPhone,
@@ -1572,6 +1573,17 @@ export default {
           return sendJson({ success: true, newBalance: 0 });
         }
 
+        const statementEntryMatch = url.pathname.match(/^\/api\/parties\/(\d+)\/statement\/entries\/(\d+)$/);
+        if (statementEntryMatch && request.method === 'PUT') {
+          if (!activePin || !incomingPin || incomingPin !== activePin) {
+            return sendJson({ success: false, error: 'লেজার সম্পাদনার জন্য সঠিক অ্যাপ পিন প্রয়োজন।' }, 401);
+          }
+          if (!db) return sendJson({ success: false, error: 'লেজার ডাটাবেস পাওয়া যায়নি।' }, 503);
+          const body = await request.json().catch(() => null);
+          const result = await editCustomerStatementEntry(db, Number(statementEntryMatch[1]), Number(statementEntryMatch[2]), body);
+          return sendJson(result.body, result.status);
+        }
+
         // Party Detailed Statement Endpoint
         const statementMatch = url.pathname.match(/^\/api\/parties\/(\d+)\/statement$/);
         if (statementMatch && request.method === 'GET') {
@@ -1582,7 +1594,10 @@ export default {
             const { results: sales } = await db.prepare('SELECT s.*, c.name_bn as commodity_name FROM sales s JOIN commodities c ON s.commodity_id = c.id WHERE s.party_id = ? ORDER BY s.id DESC').bind(partyId).all();
             const { results: purchases } = await db.prepare('SELECT p.*, c.name_bn as commodity_name FROM purchases p JOIN commodities c ON p.commodity_id = c.id WHERE p.party_id = ? ORDER BY p.id DESC').bind(partyId).all();
 
-            const ledgerList = ledger || [];
+            const activeRows = (ledger || []).filter((row) => !row.is_deleted && !row.is_test_draft);
+            const ledgerList = isStatementCustomer(party)
+              ? (activePin && incomingPin === activePin ? await enrichStatementEntries(db, party, activeRows) : activeRows)
+              : (ledger || []);
             const payments = ledgerList.filter(e => (e.credit || 0) > 0 || e.transaction_type === 'PAYMENT_RECEIVED');
             const invoices = ledgerList.filter(e => (e.debit || 0) > 0 && e.transaction_type !== 'OPENING');
             const totalInflow = payments.reduce((s, p) => s + (p.credit || 0), 0);

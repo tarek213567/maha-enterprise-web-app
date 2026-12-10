@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FileSpreadsheet,
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { Party, LedgerEntry } from '../../types';
 import { dbService } from '../../services/api';
+import { CustomerStatementSheet, type EditableStatementRow } from './CustomerStatementSheet';
 import { toBnDigits, formatBanglaCurrency, formatDate, parseSmartNumber, toBengaliDigits, toEnglishDigits, formatTaka, formatTakaBn } from '../../utils/bengaliNumbers';
 import { CustomerExcelImportModal } from '../common/CustomerExcelImportModal';
 import { ENABLE_EXCEL_IMPORT } from '../../config/featureFlags';
@@ -70,7 +71,16 @@ export const PartyLedgerView: React.FC = () => {
   const [loadingEntries, setLoadingEntries] = useState(false);
 
   // Royal Excel Ledger State
-  const [statementViewMode, setStatementViewMode] = useState<'EXCEL' | 'COLUMNS'>('EXCEL');
+  const isWebLedger = typeof window !== 'undefined' && !window.api;
+  const [statementViewMode, setStatementViewMode] = useState<'EXCEL' | 'COLUMNS'>(() => isWebLedger ? 'COLUMNS' : 'EXCEL');
+  const statementRequest = useRef(0);
+  const savingRowGuard = useRef(false);
+  const webEditorRef = useRef<HTMLFormElement | null>(null);
+  const [webEditRow, setWebEditRow] = useState<EditableStatementRow | null>(null);
+  const [webEditError, setWebEditError] = useState('');
+  useEffect(() => {
+    if (webEditRow) webEditorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [webEditRow]);
   const [currentDateTime, setCurrentDateTime] = useState<string>('');
   const [partyNoteText, setPartyNoteText] = useState<string>('');
   const [savingPartyNote, setSavingPartyNote] = useState<boolean>(false);
@@ -193,18 +203,31 @@ export const PartyLedgerView: React.FC = () => {
   };
 
   // Open Full-Featured Two-Column Statement & Royal Excel Ledger
+  const closeStatement = () => {
+    statementRequest.current++;
+    setStatementCustomer(null);
+    setWebEditRow(null);
+  };
+
   const openCustomerStatement = async (customer: Party) => {
+    const request = ++statementRequest.current;
     setStatementCustomer(customer);
+    setStatementData(null);
+    setCustomerEntries([]);
     setPartyNoteText(customer.notes || '');
     setEditingLedgerId(null);
+    setWebEditRow(null);
+    setWebEditError('');
     setLoadingEntries(true);
     try {
       const res = await dbService.parties.getDetailedStatement(customer.id);
+      if (request !== statementRequest.current) return;
       if (res && res.party) {
         setStatementData(res);
         setCustomerEntries(res.ledger || []);
-      } else {
+      } else if (!isWebLedger) {
         const entries = await dbService.ledgers.getByParty(customer.id);
+        if (request !== statementRequest.current) return;
         const safeEntries = entries || [];
         const payments = safeEntries.filter((e) => e.credit > 0 || e.transaction_type === 'PAYMENT_RECEIVED');
         const invoices = safeEntries.filter((e) => e.debit > 0 && e.transaction_type !== 'OPENING');
@@ -224,7 +247,7 @@ export const PartyLedgerView: React.FC = () => {
     } catch (err) {
       console.error(err);
     } finally {
-      setLoadingEntries(false);
+      if (request === statementRequest.current) setLoadingEntries(false);
     }
   };
 
@@ -248,8 +271,13 @@ export const PartyLedgerView: React.FC = () => {
   };
 
   // Row Inline Edit Handlers
-  const handleStartEditRow = (row: LedgerEntry) => {
-    setEditingLedgerId(row.id);
+  const handleStartEditRow = (row: EditableStatementRow) => {
+    if (savingRowGuard.current || (isWebLedger && row.statement_can_edit !== true)) return;
+    setEditingLedgerId(isWebLedger ? null : row.id);
+    if (isWebLedger) {
+      setWebEditRow(row);
+      setWebEditError('');
+    }
     setEditLedgerDate(row.entry_date ? row.entry_date.split('T')[0] : '');
     setEditLedgerDesc(row.description || '');
     setEditLedgerDebit(String(row.debit || 0));
@@ -258,10 +286,47 @@ export const PartyLedgerView: React.FC = () => {
   };
 
   const handleCancelEditRow = () => {
+    if (savingRowGuard.current) return;
     setEditingLedgerId(null);
+    setWebEditRow(null);
+    setWebEditError('');
+  };
+
+  const handleSaveWebRow = async () => {
+    const party = statementData?.party;
+    if (!party || !webEditRow || webEditRow.party_id !== party.id || savingRowGuard.current) return;
+    const payload: Parameters<typeof dbService.ledgers.updateCustomerStatementEntry>[2] = {
+      sector: party.sector || 'mustard', description: editLedgerDesc.trim(), notes: editLedgerNotes.trim(),
+      expected: { entry_date: webEditRow.entry_date, credit: Number(webEditRow.credit), description: webEditRow.description ?? '', notes: webEditRow.notes ?? '' },
+    };
+    if (webEditRow.statement_can_edit_receipt) {
+      const input = toEnglishDigits(editLedgerCredit).trim().replace(/,/g, '');
+      if (!/^\d+(\.\d{1,2})?$/.test(input) || !Number.isFinite(Number(input)) || Number(input) <= 0 || !editLedgerDate) {
+        setWebEditError('সঠিক তারিখ ও শূন্যের বেশি জমার পরিমাণ লিখুন।');
+        return;
+      }
+      payload.entry_date = editLedgerDate;
+      payload.credit = Number(input);
+    }
+    const request = statementRequest.current;
+    savingRowGuard.current = true;
+    setSavingLedgerRow(true);
+    setWebEditError('');
+    try {
+      const result = await dbService.ledgers.updateCustomerStatementEntry(party.id, webEditRow.id, payload);
+      if (!result.success) throw new Error(result.message || 'সংরক্ষণ করা যায়নি।');
+      if (request === statementRequest.current) await openCustomerStatement(party);
+      await fetchParties();
+    } catch (e: any) {
+      if (request === statementRequest.current) setWebEditError(e.message || 'সংরক্ষণ করা যায়নি।');
+    } finally {
+      savingRowGuard.current = false;
+      setSavingLedgerRow(false);
+    }
   };
 
   const handleSaveRow = async (rowId: number) => {
+    if (isWebLedger) return;
     setSavingLedgerRow(true);
     try {
       const debitNum = parseSmartNumber(editLedgerDebit);
@@ -1047,7 +1112,7 @@ export const PartyLedgerView: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setStatementCustomer(null)}
+                    onClick={closeStatement}
                     className="p-2 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
                     title="বন্ধ করুন"
                   >
@@ -1178,6 +1243,28 @@ export const PartyLedgerView: React.FC = () => {
 
             {/* 3. MAIN TABLE BODY */}
             <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/40">
+              {isWebLedger && webEditRow && (
+                <form ref={webEditorRef} className="mb-4 space-y-2 rounded-xl border border-amber-400 bg-white p-3 text-xs text-slate-900 dark:bg-slate-900 dark:text-slate-100 print:hidden"
+                  onSubmit={e => { e.preventDefault(); void handleSaveWebRow(); }}>
+                  <h4 className="font-bold">লেনদেন সম্পাদনা: {webEditRow.reference_no || webEditRow.description}</h4>
+                  <p className="text-slate-600 dark:text-slate-300">{webEditRow.statement_can_edit_receipt
+                    ? 'জমার তারিখ বা টাকা বদলালে সংশ্লিষ্ট ক্যাশবুক ও বকেয়া সমন্বয় হবে।'
+                    : 'এখানে বিবরণ ও মন্তব্য বদলানো যাবে। চালানের টাকা, দর বা স্টক বদলাবে না।'}</p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {webEditRow.statement_can_edit_receipt && <>
+                      <label className="space-y-1"><span>জমার তারিখ</span><input required type="date" value={editLedgerDate} onChange={e => setEditLedgerDate(e.target.value)} className="block w-full rounded border border-slate-400 bg-transparent p-2" /></label>
+                      <label className="space-y-1"><span>জমার টাকা</span><input required inputMode="decimal" value={editLedgerCredit} onChange={e => setEditLedgerCredit(toEnglishDigits(e.target.value))} className="block w-full rounded border border-slate-400 bg-transparent p-2" /></label>
+                    </>}
+                    <label className="space-y-1"><span>বিবরণ</span><input autoFocus maxLength={300} value={editLedgerDesc} onChange={e => setEditLedgerDesc(e.target.value)} className="block w-full rounded border border-slate-400 bg-transparent p-2" /></label>
+                    <label className="space-y-1"><span>মন্তব্য</span><input maxLength={500} value={editLedgerNotes} onChange={e => setEditLedgerNotes(e.target.value)} className="block w-full rounded border border-slate-400 bg-transparent p-2" /></label>
+                  </div>
+                  {webEditError && <p role="alert" className="text-red-700 dark:text-red-300">{webEditError}</p>}
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={savingLedgerRow} className="rounded bg-emerald-700 px-3 py-2 font-bold text-white disabled:opacity-50">{savingLedgerRow ? 'সেভ হচ্ছে…' : 'সেভ করুন'}</button>
+                    <button type="button" disabled={savingLedgerRow} onClick={handleCancelEditRow} className="rounded border border-slate-400 px-3 py-2">বাতিল</button>
+                  </div>
+                </form>
+              )}
               {statementViewMode === 'EXCEL' ? (
                 /* ======================================================== */
                 /* ROYAL EXCEL-GRID LEDGER TABLE                            */
@@ -1358,6 +1445,7 @@ export const PartyLedgerView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => handleStartEditRow(row)}
+                                      disabled={isWebLedger && (row as EditableStatementRow).statement_can_edit !== true}
                                       className="p-1 text-amber-600 hover:text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 rounded transition-colors cursor-pointer"
                                       title="এন্ট্রি এডিট করুন"
                                     >
@@ -1403,6 +1491,7 @@ export const PartyLedgerView: React.FC = () => {
                   </table>
                 </div>
               ) : (
+                isWebLedger ? <CustomerStatementSheet data={statementData} loading={loadingEntries} onEdit={handleStartEditRow} /> : (
                 /* ======================================================== */
                 /* TRADITIONAL DUAL SIDE-BY-SIDE TABLES (CRASH-PROOF)      */
                 /* ======================================================== */
@@ -1535,6 +1624,7 @@ export const PartyLedgerView: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                )
               )}
             </div>
 
@@ -1567,7 +1657,7 @@ export const PartyLedgerView: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStatementCustomer(null)}
+                  onClick={closeStatement}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                 >
                   বন্ধ করুন

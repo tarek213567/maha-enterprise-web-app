@@ -394,6 +394,9 @@ export const dbService = {
       if (window.api) return window.api.ledgers.recordVoucher(data);
       return await apiFetch<{ success: boolean; newBalance: number }>('/api/collect', { method: 'POST', body: JSON.stringify(data) });
     },
+    updateCustomerStatementEntry: async (partyId: number, entryId: number, data: { sector?: string; description?: string; notes?: string; entry_date?: string; credit?: number; expected?: { entry_date: string; credit: number; description: string; notes: string } }): Promise<{ success: boolean; message?: string }> => {
+      return apiFetch(`/api/parties/${partyId}/statement/entries/${entryId}`, { method: 'PUT', body: JSON.stringify(data) });
+    },
     updateEntry: async (id: number, data: any): Promise<{ success: boolean; message: string; running_balance?: number }> => {
       if ((window.api?.ledgers as any)?.updateEntry) return (window.api.ledgers as any).updateEntry(id, data);
       return await apiFetch<{ success: boolean; message: string; running_balance?: number }>(`/api/ledgers/${id}`, {
