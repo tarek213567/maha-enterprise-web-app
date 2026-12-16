@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 
 export interface Migration {
   version: number;
@@ -371,7 +371,7 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
-    version: 9,
+    version: 11,
     name: 'multi_sector_and_purchase_scale_41kg',
     up: (db: Database.Database) => {
       const addColIfNotExists = (tableName: string, colName: string, colDef: string) => {
@@ -415,7 +415,7 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
-    version: 9,
+    version: 12,
     name: '009_universal_soft_delete_and_recycle_bin',
     up: (db: Database.Database) => {
       const addColIfNotExists = (tableName: string, colName: string, colDef: string) => {
