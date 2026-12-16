@@ -81,7 +81,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
          WHERE is_active = 1 AND COALESCE(is_deleted, 0) = 0
          ORDER BY id ASC`;
     const commStmt = isSectorScoped ? db.prepare(commSql).bind(sector) : db.prepare(commSql);
-    const { results: rawComms } = await commStmt.all().catch(() => ({ results: [] }));
+    const { results: rawComms } = await commStmt.all();
 
     let totalBags = 0;
     let totalWeightKg = 0;
@@ -144,7 +144,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
          WHERE is_active = 1 AND COALESCE(is_deleted, 0) = 0 AND COALESCE(is_test_draft, 0) = 0
          ORDER BY is_pinned DESC, ABS(current_balance) DESC, id ASC`;
     const partyStmt = isSectorScoped ? db.prepare(partySql).bind(sector) : db.prepare(partySql);
-    const { results: allParties } = await partyStmt.all().catch(() => ({ results: [] }));
+    const { results: allParties } = await partyStmt.all();
 
     let totalReceivable = 0;
     let activeCustomerCount = 0;
@@ -233,7 +233,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
     const salesStmt = isSectorScoped
       ? db.prepare(salesSql).bind(bstDate, `${bstDate}%`, sector, sector)
       : db.prepare(salesSql).bind(bstDate, `${bstDate}%`);
-    const { results: rawSales } = await salesStmt.all().catch(() => ({ results: [] }));
+    const { results: rawSales } = await salesStmt.all();
 
     let saleTotal = 0;
     let saleCash = 0;
@@ -311,7 +311,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
     const purStmt = isSectorScoped
       ? db.prepare(purSql).bind(bstDate, `${bstDate}%`, sector, sector)
       : db.prepare(purSql).bind(bstDate, `${bstDate}%`);
-    const { results: rawPurchases } = await purStmt.all().catch(() => ({ results: [] }));
+    const { results: rawPurchases } = await purStmt.all();
 
     let purTotal = 0;
     let purPaid = 0;
@@ -383,7 +383,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
     const expStmt = isSectorScoped
       ? db.prepare(expSql).bind(bstDate, `${bstDate}%`, sector)
       : db.prepare(expSql).bind(bstDate, `${bstDate}%`);
-    const { results: rawExpenses } = await expStmt.all().catch(() => ({ results: [] }));
+    const { results: rawExpenses } = await expStmt.all();
 
     let expTotal = 0;
     const formattedExpenses = (rawExpenses || []).map((e) => {
@@ -411,21 +411,17 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
 
     if (!isSectorScoped) {
       // Check cashbook_overrides
-      try {
-        const override = await db.prepare('SELECT opening_balance FROM cashbook_overrides WHERE entry_date = ?').bind(bstDate).first();
-        if (override && override.opening_balance !== null && override.opening_balance !== undefined) {
-          openingBalance = Number(override.opening_balance);
-        }
-      } catch (_) {}
+      const override = await db.prepare('SELECT opening_balance FROM cashbook_overrides WHERE entry_date = ?').bind(bstDate).first();
+      if (override && override.opening_balance !== null && override.opening_balance !== undefined) {
+        openingBalance = Number(override.opening_balance);
+      }
 
       // Check settings fallback
       if (openingBalance === null) {
-        try {
-          const s = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(`cashbook_opening_${bstDate}`).first();
-          if (s && s.value !== null && s.value !== undefined) {
-            openingBalance = Number(s.value);
-          }
-        } catch (_) {}
+        const s = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(`cashbook_opening_${bstDate}`).first();
+        if (s && s.value !== null && s.value !== undefined) {
+          openingBalance = Number(s.value);
+        }
       }
     }
 
@@ -444,7 +440,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
            FROM cashbook
            WHERE NOT (COALESCE(reference_no,'') = 'EXPENSE_LEDGER' AND payment_mode = 'BANK') AND entry_date < ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0`;
       const priorStmt = isSectorScoped ? db.prepare(priorSql).bind(bstDate, sector) : db.prepare(priorSql).bind(bstDate);
-      const prior = await priorStmt.first().catch(() => ({ inf: 0, outf: 0 }));
+      const prior = await priorStmt.first();
       openingBalance = roundMoney((prior?.inf || 0) - (prior?.outf || 0));
     }
 
@@ -461,7 +457,7 @@ export async function computeVerifiedBusinessLedger(db, inMemoryStore = null, se
          FROM cashbook
          WHERE NOT (COALESCE(reference_no,'') = 'EXPENSE_LEDGER' AND payment_mode = 'BANK') AND entry_date = ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0`;
     const todayCashStmt = isSectorScoped ? db.prepare(todayCashSql).bind(bstDate, sector) : db.prepare(todayCashSql).bind(bstDate);
-    const todayCashbook = await todayCashStmt.first().catch(() => ({ today_in: 0, today_out: 0 }));
+    const todayCashbook = await todayCashStmt.first();
 
     const todayCashIn = roundMoney(todayCashbook?.today_in || 0);
     const todayCashOut = roundMoney(todayCashbook?.today_out || 0);
