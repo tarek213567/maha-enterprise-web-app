@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { Party, LedgerEntry } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import {
   toBnDigits,
   formatBanglaCurrency,
@@ -60,13 +61,13 @@ export const CreditorLedgerView: React.FC = () => {
   const [payCreditor, setPayCreditor] = useState<Party | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<string>('0');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'BANK'>('CASH');
-  const [paymentDate, setPaymentDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState<string>(getBstDateString());
   const [paymentNotes, setPaymentNotes] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
   // 2. Add Payable Due Modal (+ পাওনা যোগ)
   const [prevDueCreditor, setPrevDueCreditor] = useState<Party | null>(null);
-  const [prevDueDate, setPrevDueDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [prevDueDate, setPrevDueDate] = useState<string>(getBstDateString());
   const [prevDueDescription, setPrevDueDescription] = useState<string>('শস্য ক্রয় বাকি');
   const [prevDueAmount, setPrevDueAmount] = useState<string>('');
   const [prevDueSubmitting, setPrevDueSubmitting] = useState(false);
@@ -685,7 +686,7 @@ export const CreditorLedgerView: React.FC = () => {
                             onClick={() => {
                               setPayCreditor(party);
                               setPaymentAmount(String(payableDue || ''));
-                              setPaymentDate(new Date().toISOString().split('T')[0]);
+                              setPaymentDate(getBstDateString());
                               setPaymentNotes('');
                             }}
                             className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold shadow-xs transition-all flex items-center gap-1 cursor-pointer active:scale-95"
@@ -700,7 +701,7 @@ export const CreditorLedgerView: React.FC = () => {
                             onClick={() => {
                               setPrevDueCreditor(party);
                               setPrevDueAmount('');
-                              setPrevDueDate(new Date().toISOString().split('T')[0]);
+                              setPrevDueDate(getBstDateString());
                             }}
                             className="px-2.5 py-1.5 bg-amber-600/15 hover:bg-amber-600/25 text-amber-700 dark:text-amber-300 rounded-lg text-xs font-bold border border-amber-500/30 transition-all flex items-center gap-1 cursor-pointer"
                             title="অতিরিক্ত পাওনা যোগ করুন"
