@@ -392,7 +392,14 @@ export const ExpenseView: React.FC = () => {
               <label className="block text-xs font-semibold">খরচের খাত<select className={input} value={f.category} onChange={e => update({category:e.target.value as ExpenseCategory})}>{categoryOptions}</select></label>
               <label className="block text-xs font-semibold">পরিশোধের মাধ্যম<select className={input} value={f.paymentMode} onChange={e => update({paymentMode:e.target.value as TransactionForm['paymentMode']})}><option value="CASH">নগদ</option><option value="BANK">ব্যাংক</option></select></label>
             </div>
-            <p className="text-xs">সেক্টর: {getSectorLabel(f.sector)}</p>
+            {activeSector === 'all' ? (
+              <label className="block text-xs font-semibold">খরচের সেক্টর
+                <select className={input} value={f.sector} disabled={!!account} onChange={e => update({sector:e.target.value as SectorType})}>
+                  {sectors.map(sector => <option key={sector} value={sector}>{getSectorLabel(sector)}</option>)}
+                </select>
+                <span className="mt-1 block text-[11px] font-normal text-[var(--text-secondary)]">{account ? 'নির্বাচিত হিসাবের সেক্টর অনুসরণ করা হচ্ছে।' : 'সঠিক রিপোর্টের জন্য খরচের সেক্টর নির্বাচন করুন।'}</span>
+              </label>
+            ) : <p className="text-xs">সেক্টর: {getSectorLabel(f.sector)}</p>}
             <label className="block text-xs font-semibold">বিবরণ / মন্তব্য<textarea className={input} value={f.notes} rows={2} onChange={e => update({notes:e.target.value})}/></label>
           </>;
         })()}
