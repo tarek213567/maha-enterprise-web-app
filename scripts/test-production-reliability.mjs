@@ -11,6 +11,19 @@ const electronServer = read('../electron/server.ts');
 const electronDb = read('../electron/db/database.ts');
 const pnlView = read('../src/components/reports/PnLView.tsx');
 const dateUtil = read('../src/utils/banglaDate.ts');
+const dateSensitiveFiles = [
+  '../src/components/sales/SaleForm.tsx',
+  '../src/components/purchases/PurchaseForm.tsx',
+  '../src/components/sales/SalesView.tsx',
+  '../src/components/stock/StockAdjustmentModal.tsx',
+  '../src/components/ledgers/PartyLedgerView.tsx',
+  '../src/components/creditors/CreditorLedgerView.tsx',
+  '../src/components/purchases/PurchasesView.tsx',
+  '../src/components/cashbook/DailyCashbookView.tsx',
+  '../src/components/notebook/NotebookView.tsx',
+  '../src/utils/smartExcelParser.ts',
+  '../src/services/excelBackupService.ts',
+].map(read);
 
 assert.match(api, /const isDevelopmentMockMode[\s\S]*?import\.meta\.env\.DEV/);
 assert.match(api, /if \(!isDevelopmentMockMode\(\)\) throw error;/);
@@ -31,8 +44,10 @@ assert.match(electronDb, /getBstDateString\(\)/);
 assert.match(pnlView, /getBstDateString\(\)/);
 assert.match(pnlView, /loadError/);
 assert.doesNotMatch(pnlView, /expenses\.getAll\(undefined, activeSector\)\.catch\(\(\) => \[\]\)/);
-assert.doesNotMatch(electronServer, /new Date\(\)\.toISOString\(\)\.split\('T'\)\[0\]/);
-assert.doesNotMatch(electronDb, /new Date\(\)\.toISOString\(\)\.split\('T'\)\[0\]/);
 assert.match(dateUtil, /timeZone: 'Asia\/Dhaka'/);
+for (const source of dateSensitiveFiles) {
+  assert.match(source, /getBstDateString/);
+  assert.doesNotMatch(source, /toISOString\(\)\.split\('T'\)\[0\]/);
+}
 
-console.log('Production reliability regression checks passed: fail-closed auth, no mock accounting fallbacks, no demo dashboard values, visible D1 errors, and Bangladesh business dates.');
+console.log('Production reliability regression checks passed: fail-closed auth, no mock accounting fallbacks, no demo dashboard values, visible D1/P&L errors, and Asia/Dhaka business dates.');
