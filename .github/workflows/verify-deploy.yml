@@ -25,6 +25,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Run accounting audit
         run: npm run test:audit
+      - name: Check quick expense entry and cashbook posting
+        run: node scripts/test-quick-expense-entry.mjs
       - name: Build application
         run: npm run build
 

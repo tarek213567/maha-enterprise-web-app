@@ -215,6 +215,10 @@ export const ExpenseView: React.FC = () => {
     const amount = parseSmartNumber(f.amount);
     if (!f.expenseDate || !Number.isFinite(amount) || amount <= 0) { setError('সঠিক তারিখ ও ধনাত্মক টাকার পরিমাণ দিন।'); return; }
     const account = accountMap.get(Number(f.account));
+    if (f.account && !account) {
+      setError('নির্বাচিত খরচের হিসাব পাওয়া যাচ্ছে না। তালিকা আবার লোড করুন বা অন্য হিসাব নির্বাচন করুন।');
+      return;
+    }
     const payload = {
       expense_date:f.expenseDate, category:f.category, amount, account_id:account?.id ?? null,
       paid_to:f.paidTo.trim() || account?.name || 'অন্যান্য', payment_mode:f.paymentMode, sector:f.sector, notes:f.notes.trim(),
@@ -381,6 +385,7 @@ export const ExpenseView: React.FC = () => {
             <label className="block text-xs font-semibold">আগের খরচের হিসাব (ঐচ্ছিক)
               <select className={input} value={f.account} onChange={e => chooseAccount(f,e.target.value)}>
                 <option value="">{f.id ? 'কোনো হিসাবে যুক্ত নয় (পুরনো রেকর্ড)' : 'হিসাব ছাড়া সরাসরি এন্ট্রি করুন'}</option>
+                {f.account && !account && <option value={f.account} disabled>নির্বাচিত হিসাবটি লোড হয়নি</option>}
                 {allowedAccounts.map(a => <option key={a.id} value={a.id}>{a.name} · {a.phone ? a.phone + ' · ' : ''}{getSectorLabel(a.sector)} · #{a.id}</option>)}
               </select>
               <span className="mt-1 block text-[11px] font-normal text-[var(--text-secondary)]">আগের কোনো হিসাবের সাথে যুক্ত করতে চাইলে নির্বাচন করুন; না হলে ফাঁকা রাখুন।</span>
