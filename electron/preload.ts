@@ -79,6 +79,7 @@ export const api = {
   },
   system: {
     backup: (destDir?: string) => ipcRenderer.invoke('system:backup', destDir),
+    listBackups: () => ipcRenderer.invoke('system:listBackups'),
     restoreBackup: (sourcePath: string) => ipcRenderer.invoke('system:restoreBackup', sourcePath),
     selectBackupDirectory: () => ipcRenderer.invoke('system:selectBackupDirectory'),
     selectBackupFile: () => ipcRenderer.invoke('system:selectBackupFile'),
