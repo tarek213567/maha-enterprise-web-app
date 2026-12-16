@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, TrendingDown, Scale, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Commodity, StockAdjustment, AdjustmentType } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { MON_KG, monKgToTotalKg } from '../../utils/weightConverter';
 import { formatBanglaCurrency, parseSmartNumber, toBengaliDigits } from '../../utils/bengaliNumbers';
 
@@ -18,7 +19,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
   commodities,
   onAdjustmentComplete,
 }) => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getBstDateString();
 
   const [adjustmentDate, setAdjustmentDate] = useState<string>(todayStr);
   const [selectedCommodityId, setSelectedCommodityId] = useState<number | ''>(
