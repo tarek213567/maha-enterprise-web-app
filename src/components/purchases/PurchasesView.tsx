@@ -14,6 +14,7 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { Commodity, Purchase } from '../../types';
 import { APP_CONFIG } from '../../config/appConfig';
 import { toBnDigits, parseSmartNumber, formatBanglaCurrency, toBengaliDigits, formatTakaBn } from '../../utils/bengaliNumbers';
@@ -151,7 +152,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialMode }) => 
   const dueAmount = Math.max(0, totalAmount - paidAmount);
 
   // Grouping Today vs Past Purchases
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getBstDateString();
 
   const todayPurchases = useMemo(() => {
     return purchases.filter((p) => {
