@@ -56,7 +56,8 @@ export class AppDatabase {
   private initDatabase() {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
-    this.db.pragma('synchronous = NORMAL');
+    this.db.pragma('busy_timeout = 5000');
+    this.db.pragma('synchronous = FULL');
     runMigrations(this.db);
     this.db.exec('CREATE VIEW IF NOT EXISTS ledger_transactions AS SELECT * FROM party_ledger;');
   }
@@ -66,11 +67,38 @@ export class AppDatabase {
   }
 
   public getBackupDir(): string {
+    const defaultDir = path.join(path.dirname(this.dbPath), 'backups');
     const saved = this.getSetting('backup_dir');
-    if (saved && fs.existsSync(saved)) {
+    if (saved && fs.existsSync(saved) && fs.statSync(saved).isDirectory()) {
       this.backupDir = saved;
+    } else {
+      // A removable drive may be disconnected. Always fall back to a safe local folder.
+      this.backupDir = defaultDir;
+      if (!fs.existsSync(defaultDir)) fs.mkdirSync(defaultDir, { recursive: true });
     }
     return this.backupDir;
+  }
+
+  public getBackupFiles(): Array<{ id: string; name: string; size: string; createdTime: string; isCloud: false }> {
+    const preferredDir = this.getBackupDir();
+    const defaultDir = path.join(path.dirname(this.dbPath), 'backups');
+    const directories = Array.from(new Set([preferredDir, defaultDir]));
+    const files: Array<{ id: string; name: string; size: string; createdTime: string; isCloud: false }> = [];
+    for (const dir of directories) {
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+      for (const name of fs.readdirSync(dir)) {
+        if (!/\.(db|sqlite|bak)$/i.test(name) || name.endsWith('.tmp')) continue;
+        const fullPath = path.join(dir, name);
+        try {
+          const stat = fs.statSync(fullPath);
+          if (!stat.isFile() || stat.size <= 0) continue;
+          files.push({ id: fullPath, name, size: (stat.size / (1024 * 1024)).toFixed(2) + ' MB', createdTime: stat.mtime.toISOString(), isCloud: false });
+        } catch {
+          // Ignore files that disappear while the backup list is being read.
+        }
+      }
+    }
+    return files.sort((a, b) => new Date(b.createdTime).getTime() - new Date(a.createdTime).getTime());
   }
 
   public setBackupDir(newDir: string): boolean {
@@ -541,7 +569,7 @@ export class AppDatabase {
       const bagsCount = isJute ? 0 : Math.max(0, Number(data.bags_count) || 0);
 
       // Invoice number
-      const countRes = this.db.prepare('SELECT COUNT(*) as c FROM purchases').get() as { c: number };
+      const countRes = this.db.prepare("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'purchases'), 0) as c").get() as { c: number };
       const nextNum = (countRes.c + 1).toString().padStart(4, '0');
       const dateStr = data.purchase_date.replace(/-/g, '');
       const invoice_no = `PUR-${dateStr}-${nextNum}`;
@@ -707,8 +735,13 @@ export class AppDatabase {
 
       // 1. Revert commodity stock & WAC
       const comm = this.getCommodityById(p.commodity_id);
-      const newStockKg = Math.max(0, roundWeight(subWeight(comm?.current_stock_kg || 0, p.net_weight_kg)));
-      const newStockBags = Math.max(0, (comm?.current_stock_bags || 0) - p.bags_count);
+      if (!comm) throw new Error('ক্রয়ের শস্যের তথ্য পাওয়া যায়নি');
+      if (roundWeight(comm.current_stock_kg) + 0.0005 < roundWeight(p.net_weight_kg) ||
+          Number(comm.current_stock_bags || 0) < Number(p.bags_count || 0)) {
+        throw new Error('এই ক্রয় চালানের সব স্টক বর্তমানে গুদামে নেই। কিছু পণ্য বিক্রি বা সমন্বয় হয়ে গেছে; হিসাবের অখণ্ডতা রক্ষার জন্য চালানটি মুছে ফেলা যাবে না।');
+      }
+      const newStockKg = roundWeight(subWeight(comm.current_stock_kg, p.net_weight_kg));
+      const newStockBags = Math.max(0, comm.current_stock_bags - p.bags_count);
 
       const remainingPurchases = this.db.prepare(
         'SELECT net_weight_kg, total_landed_cost FROM purchases WHERE commodity_id = ? AND id != ?'
@@ -840,7 +873,7 @@ export class AppDatabase {
       const cogs_amount = roundMoney(net_weight_kg * commodity.current_wac_per_kg);
       const realized_profit = subMoney(net_invoice_amount, cogs_amount);
 
-      const countRes = this.db.prepare('SELECT COUNT(*) as c FROM sales').get() as { c: number };
+      const countRes = this.db.prepare("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sales'), 0) as c").get() as { c: number };
       const nextNum = (countRes.c + 1).toString().padStart(4, '0');
       const dateStr = data.sale_date.replace(/-/g, '');
       const invoice_no = `SAL-${dateStr}-${nextNum}`;
@@ -1025,7 +1058,7 @@ export class AppDatabase {
       if (!party) throw new Error('ক্রেতার তথ্য পাওয়া যায়নি');
 
       // 2. Generate Base Invoice Number
-      const countRes = this.db.prepare('SELECT COUNT(*) as c FROM sales').get() as { c: number };
+      const countRes = this.db.prepare("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sales'), 0) as c").get() as { c: number };
       const nextNum = (countRes.c + 1).toString().padStart(4, '0');
       const dateStr = data.sale_date.replace(/-/g, '');
       const baseInvoiceNo = `SAL-${dateStr}-${nextNum}`;
@@ -1873,7 +1906,8 @@ export class AppDatabase {
 
   // ==================== DASHBOARD & P&L REPORT ====================
   public getDashboardStats(): DashboardStats {
-    const today = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const today = String(now.getFullYear()) + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
     const monthStart = today.substring(0, 7) + '-01';
 
     const todayPur = this.db.prepare(`
