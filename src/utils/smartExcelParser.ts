@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { parseSmartNumber, toEnDigits, toBnDigits, parseNum } from './bengaliNumbers';
+import { getBstDateString } from './banglaDate';
 
 // Re-export number utility helpers
 export { toBnDigits, toEnDigits, parseSmartNumber, parseNum };
@@ -75,8 +76,8 @@ export function cleanPhoneNumber(raw: any): string {
 // HELPER: Normalize Date string to YYYY-MM-DD
 // ----------------------------------------------------------------------------
 export function normalizeDate(raw: any): string {
-  if (!raw) return new Date().toISOString().split('T')[0];
-  if (raw instanceof Date) return raw.toISOString().split('T')[0];
+  if (!raw) return getBstDateString();
+  if (raw instanceof Date) return getBstDateString(raw);
 
   const str = toEnDigits(String(raw)).trim();
   // Check YYYY-MM-DD
@@ -89,7 +90,7 @@ export function normalizeDate(raw: any): string {
     const y = dmy[3];
     return `${y}-${m}-${d}`;
   }
-  return new Date().toISOString().split('T')[0];
+  return getBstDateString();
 }
 
 // ============================================================================
