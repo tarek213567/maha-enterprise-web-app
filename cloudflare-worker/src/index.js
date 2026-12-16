@@ -130,46 +130,41 @@ async function getActivePin(db) {
   if (!db) {
     return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
   }
-  try {
-    // 1. Check settings table first
-    let row = await db.prepare("SELECT value FROM settings WHERE key = 'app_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
 
-    row = await db.prepare("SELECT value FROM settings WHERE key = 'app_security_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
+  // A D1 read failure must not silently fall back to an isolate-local PIN.
+  let row = await db.prepare("SELECT value FROM settings WHERE key = 'app_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
 
-    // 2. Check app_settings table
-    row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
+  row = await db.prepare("SELECT value FROM settings WHERE key = 'app_security_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
 
-    row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_security_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
-  } catch (err) {
-    console.error('Error fetching PIN from D1:', err);
-  }
-  return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
+  row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
+
+  row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_security_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
+
+  return null;
 }
 
 async function updateActivePinInDB(db, newPin) {
   const norm = normalizePin(newPin);
+  if (!db) {
+    inMemoryStore.settings.app_pin = norm;
+    inMemoryStore.settings.app_security_pin = norm;
+    return true;
+  }
+
+  // Keep the duplicate compatibility keys in one atomic D1 batch.
+  await db.batch([
+    db.prepare("INSERT INTO settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+    db.prepare("INSERT INTO settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+    db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+    db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+  ]);
   inMemoryStore.settings.app_pin = norm;
   inMemoryStore.settings.app_security_pin = norm;
-  if (!db) return true;
-  try {
-    await db.exec(`
-      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    `).catch(() => null);
-
-    await db.prepare("INSERT INTO settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    await db.prepare("INSERT INTO settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    await db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    await db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    return true;
-  } catch (err) {
-    console.error('Error updating PIN in D1:', err);
-    throw err;
-  }
+  return true;
 }
 
 function extractIncomingPin(request, url) {
