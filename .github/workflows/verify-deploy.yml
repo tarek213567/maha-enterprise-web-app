@@ -27,6 +27,8 @@ jobs:
         run: npm run test:audit
       - name: Run Worker authorization audit
         run: npm run test:security
+      - name: Run production reliability checks
+        run: npm run test:reliability
       - name: Check quick expense entry and cashbook posting
         run: node scripts/test-quick-expense-entry.mjs
       - name: Build application
