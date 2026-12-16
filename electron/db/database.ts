@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { app } from 'electron';
 import { runMigrations, APP_VERSION } from './migrations';
-import { getBstDateString } from '../../src/utils/banglaDate';
+import { getBstDateString } from '../utils/date';
 import {
   roundMoney,
   roundWeight,
