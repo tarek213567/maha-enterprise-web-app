@@ -9,6 +9,7 @@
     "build:vite": "vite build",
     "test:audit": "node scripts/math_accounting_audit.js",
     "test:security": "node scripts/test-worker-security.mjs",
+    "test:reliability": "node scripts/test-production-reliability.mjs",
     "build:electron": "tsc -p tsconfig.electron.json",
     "worker:dev": "wrangler dev",
     "worker:deploy": "wrangler deploy",
