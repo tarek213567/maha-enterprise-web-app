@@ -1,6 +1,6 @@
 # মাহা এন্টারপ্রাইজ (Maha Enterprise)
-### ১০০% অফলাইন শস্য আড়ত ও পাইকারি ব্যবসা ব্যবস্থাপনা সফটওয়্যার
-**Desktop Inventory, Accounts & Invoicing Management System**
+### Desktop + Web/PWA শস্য আড়ত ও পাইকারি ব্যবসা ব্যবস্থাপনা সফটওয়্যার
+**Business Inventory, Accounts & Invoicing Management System**
 
 ---
 
@@ -15,9 +15,11 @@
 ---
 
 ## ২. প্রযুক্তি ও আর্কিটেকচার (Technical Stack)
-- **পরিবেশ:** একক-মেশিন উইন্ডোজ (Windows 10/11) অফলাইন ডেস্কটপ সফটওয়্যার। শূন্য ক্লাউড নির্ভরতা, ইন্টারনেট সংযোগ ছাড়াই ১০০% কার্যকর।
-- **মূল ফ্রেমওয়ার্ক:** Electron + React 18 + TypeScript + Vite + Tailwind CSS।
-- **ডাটাবেস:** লোকাল SQLite (`better-sqlite3`) যার মধ্যে **WAL (Write-Ahead Logging)** মোড, ফরেন কি কনস্ট্রেইন্ট এবং এসিড (ACID) ট্রানজেকশন সক্রিয়।
+- **পরিবেশ:** Windows 10/11 Electron Desktop এবং Cloudflare-এ হোস্ট করা Web/PWA—দুই মোডেই ব্যবহারযোগ্য।
+- **Frontend:** React 18 + TypeScript + Vite + Tailwind CSS; Desktop, Desktop Browser এবং iPhone Safari-তে responsive UI।
+- **Desktop Database:** লোকাল SQLite (`better-sqlite3`), Electron IPC-এর মাধ্যমে অ্যাক্সেস; WAL ও ACID transaction ব্যবহৃত।
+- **Web Backend:** Cloudflare Worker API + Cloudflare D1 (SQLite Edge Database)। Production web mode-এ ব্যবসার ডেটা D1-এ সংরক্ষিত হয়; Worker-এর in-memory fallback production accounting-এর জন্য ব্যবহার করা হয় না।
+- **Static Assets & Domain:** Vite build-এর `dist` ফোল্ডার Cloudflare Worker Assets দিয়ে পরিবেশন হয়; custom domain `maha.nexobd.pro`।
 - **টাইপোগ্রাফি ও ভাষা:** সম্পূর্ণ বাংলা ও ইংরেজি সমর্থনসহ ঐতিহ্যবাহী আড়তদার ও মিলারদের উপযোগী ইনভয়েসিং এবং দ্রুত কিবোর্ড ডেটা এন্ট্রি ব্যবস্থা।
 
 ---
@@ -86,7 +88,30 @@ npm run build
 
 ---
 
-## ৫. কিবোর্ড শর্টকাট (Keyboard Shortcuts)
+## ৫. Web/PWA Build & Cloudflare Deployment
+
+Production Web/PWA deployment-এর canonical configuration হলো repository root-এর `wrangler.toml`।
+
+- **Worker entry:** `cloudflare-worker/src/index.js`
+- **Static web build:** `dist/`
+- **Database binding:** `DB` → Cloudflare D1
+- **Production environment:** `ENVIRONMENT = "production"`
+
+Manual deployment (repository root থেকে):
+
+```bash
+npm ci
+npm run build:vite
+npx wrangler deploy
+```
+
+GitHub Actions-এর `main` branch push সফল verification-এর পর Cloudflare deploy করে। এজন্য Repository Settings → Secrets and variables → Actions-এ `CLOUDFLARE_API_TOKEN` এবং `CLOUDFLARE_ACCOUNT_ID` secrets configure থাকতে হবে। Secret value কখনো source code-এ রাখা যাবে না।
+
+**গুরুত্বপূর্ণ:** বর্তমান Web/PWA backend সরাসরি Cloudflare Worker + D1 ব্যবহার করে। পুরোনো Cloudflare Tunnel / `UPSTREAM_URL` নির্দেশনা এই deployment architecture-এর জন্য প্রযোজ্য নয়।
+
+---
+
+## ৬. কিবোর্ড শর্টকাট (Keyboard Shortcuts)
 - **F1:** ড্যাশবোর্ড (Dashboard)
 - **F2:** নতুন শস্য ক্রয় (Purchase Entry)
 - **F3:** নতুন বিক্রয় ও চালান (Sale & Challan)
