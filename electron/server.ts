@@ -4,7 +4,7 @@ import path from 'path';
 import url from 'url';
 import os from 'os';
 import { AppDatabase } from './db/database';
-import { getBstDateString } from '../src/utils/banglaDate';
+import { getBstDateString } from './utils/date';
 
 export interface ServerInfo {
   port: number;
