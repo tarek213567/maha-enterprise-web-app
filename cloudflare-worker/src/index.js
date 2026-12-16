@@ -839,7 +839,8 @@ export default {
         }
       }
 
-      if (!isSettingsPinUpdate && !isPinAuthorized(incomingPin, activePin)) {
+      const allowUnconfiguredPinInDevelopment = env.ENVIRONMENT !== 'production' && !activePin;
+      if (!isSettingsPinUpdate && !allowUnconfiguredPinInDevelopment && !isPinAuthorized(incomingPin, activePin)) {
         return sendJson({ success: false, error: 'অননুমোদিত এক্সেস: সঠিক পিন কোড প্রদান করুন' }, 401);
       }
 
