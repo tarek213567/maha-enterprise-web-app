@@ -2,9 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { AppDatabase } from './db/database';
-import { DriveBackupService } from './services/driveBackup';
-import { DriveScheduler } from './services/driveScheduler';
-import { startLocalServer, getLocalIps } from './server';
+import { LocalBackupScheduler } from './services/localBackupScheduler';
 
 // Set App User Model ID for Windows Taskbar Icon & Grouping
 if (process.platform === 'win32') {
@@ -47,10 +45,10 @@ app.commandLine.appendSwitch('disable-gpu-rasterization');
 app.commandLine.appendSwitch('disable-2d-canvas-image-chromium');
 app.commandLine.appendSwitch('disable-accelerated-2d-canvas');
 app.commandLine.appendSwitch('disable-gpu-sandbox');
-app.commandLine.appendSwitch('no-sandbox');
+
 
 // লো-র‍্যাম সেফটি: মেমোরি সীমা মাত্র ৫১২ এমবি এবং সাইজ অপ্টিমাইজড
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512 --optimize-for-size');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=768 --optimize-for-size');
 
 // ব্যাকগ্রাউন্ড থ্রটলিং বন্ধ যেন উইন্ডো ইন-অ্যাক্টিভ হলে ফ্রিজ না হয়
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -58,8 +56,7 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 let mainWindow: BrowserWindow | null = null;
 let db: AppDatabase | null = null;
-let driveBackupService: DriveBackupService | null = null;
-let driveScheduler: DriveScheduler | null = null;
+let localBackupScheduler: LocalBackupScheduler | null = null;
 
 function createWindow() {
   const icoCandidate = path.join(__dirname, '../assets/icon.ico');
@@ -181,7 +178,15 @@ function createWindow() {
     mainWindow?.webContents.send('window-maximized-change', false);
   });
 
-  // Open external links safely or fullscreen toggle
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file://') && !url.startsWith('http://localhost:5173')) event.preventDefault();
+  });
+  mainWindow.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+    const allowed = details.url.startsWith('file://') || details.url.startsWith('devtools://') ||
+      details.url.startsWith('http://localhost:5173') || details.url.startsWith('ws://localhost:5173');
+    callback({ cancel: !allowed });
+  });
   mainWindow.removeMenu(); // Clean desktop ERP UI without default chromium menu
 
   // In development, load from Vite dev server. In production, load built index.html
@@ -193,10 +198,9 @@ function createWindow() {
     const indexPath = path.join(__dirname, '../dist/index.html');
     logToFile('INFO', `Loading index.html: ${indexPath} (exists: ${fs.existsSync(indexPath)})`);
     mainWindow.loadFile(indexPath).catch((err) => {
-      logToFile('WARN', `loadFile failed (${err.message}), attempting fallback to http://localhost:5173`);
-      mainWindow?.loadURL('http://localhost:5173').catch((devErr) => {
-        logToFile('ERROR', `All window page loads failed: ${devErr.message}`);
-      });
+      logToFile('ERROR', `Packaged application could not load local index.html: ${err.message}`);
+      dialog.showErrorBox('অ্যাপ্লিকেশন চালু করা যায়নি', `লোকাল অ্যাপ ফাইল লোড ব্যর্থ হয়েছে: ${err.message}`);
+      app.quit();
     });
   }
 
@@ -217,20 +221,9 @@ process.on('unhandledRejection', (reason) => {
 function initApp() {
   try {
     db = new AppDatabase();
-    driveBackupService = new DriveBackupService(db, () => {
-      mainWindow?.webContents.send('drive:tokenUpdated');
-    });
-    driveScheduler = new DriveScheduler(driveBackupService, () => mainWindow);
-    driveScheduler.init();
-
-    // Start Background HTTP Server on Port 3030 for iPhone & Cloudflare Tunnel
-    try {
-      startLocalServer(db, 3030);
-      const ips = getLocalIps();
-      logToFile('INFO', `Background Local Server started on http://localhost:3030 (IPs: ${ips.join(', ')})`);
-    } catch (serverErr: any) {
-      logToFile('WARN', `Could not start local HTTP server on port 3030: ${serverErr.message}`);
-    }
+    localBackupScheduler = new LocalBackupScheduler(db, () => mainWindow);
+    localBackupScheduler.init();
+    logToFile('INFO', 'Offline mode active: no HTTP server, cloud sync, or remote database connection.');
   } catch (err: any) {
     console.error('Failed to initialize database:', err);
     dialog.showErrorBox(
@@ -321,6 +314,7 @@ function initApp() {
   ipcMain.handle('system:backup', (_, destDir) => db!.createBackup(destDir));
   ipcMain.handle('system:restoreBackup', (_, sourcePath) => db!.restoreBackup(sourcePath));
   ipcMain.handle('system:checkIntegrity', () => db!.runIntegrityCheck());
+  ipcMain.handle('system:listBackups', () => db!.getBackupFiles());
   ipcMain.handle('system:getSettings', () => db!.getSettings());
   ipcMain.handle('system:updateSetting', (_, key, value) => db!.updateSetting(key, value));
   ipcMain.handle('system:getVersion', () => db!.getAppVersion());
@@ -347,8 +341,8 @@ function initApp() {
       port: 3030,
       localIps: ips,
       accessUrl: ips.length > 0 ? `http://${ips[0]}:3030` : `http://localhost:3030`,
-      tunnelCommand: `cloudflared tunnel --url http://localhost:3030`,
-      permanentDomain: 'https://maha.nexobd.pro',
+      tunnelCommand: '',
+      permanentDomain: '',
     };
   });
   ipcMain.handle('system:relaunch', () => {
@@ -398,29 +392,16 @@ function initApp() {
     return true;
   });
 
-  // Google Drive Cloud Vault IPC Handlers
-  ipcMain.handle('drive:getStatus', () => driveBackupService!.getStatus());
-  ipcMain.handle('drive:upload', () => driveBackupService!.executeUpload());
-  ipcMain.handle('drive:listBackups', () => driveBackupService!.listBackups());
-  ipcMain.handle('drive:restoreBackup', (_, fileIdOrPath: string) => driveBackupService!.restoreBackup(fileIdOrPath));
-  ipcMain.handle('drive:saveCredentials', (_, jsonContent: string) => driveBackupService!.saveCredentials(jsonContent));
-  ipcMain.handle('drive:saveWebhookUrl', (_, url: string) => driveBackupService!.saveWebhookUrl(url));
-  ipcMain.handle('drive:startOAuth', () => driveBackupService!.startOAuthFlow());
-  ipcMain.handle('drive:saveToken', (_, tokens: any) => driveBackupService!.saveOAuthToken(tokens));
-  ipcMain.handle('drive:selectCredentialsFile', async () => {
-    if (!mainWindow) return null;
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Google Drive credentials.json ফাইল নির্বাচন করুন',
-      properties: ['openFile'],
-      filters: [{ name: 'JSON Credentials (*.json)', extensions: ['json'] }],
-    });
-    if (!result.canceled && result.filePaths.length > 0) {
-      const filePath = result.filePaths[0];
-      const content = fs.readFileSync(filePath, 'utf8');
-      return driveBackupService!.saveCredentials(content);
-    }
-    return null;
-  });
+  // Offline-only compatibility handlers. No cloud or remote operation is exposed.
+  ipcMain.handle('drive:getStatus', () => ({ isConfigured: false, isCloud: false, folderName: '', scheduleText: 'লোকাল ব্যাকআপ' }));
+  ipcMain.handle('drive:upload', () => ({ success: false, isCloud: false, fileName: '', message: 'এই সংস্করণে ক্লাউড ব্যাকআপ বন্ধ। লোকাল ব্যাকআপ ব্যবহার করুন।' }));
+  ipcMain.handle('drive:listBackups', () => db!.getBackupFiles());
+  ipcMain.handle('drive:restoreBackup', (_, filePath: string) => db!.restoreBackup(filePath));
+  ipcMain.handle('drive:saveCredentials', () => ({ success: false, message: 'অফলাইন সংস্করণে ক্লাউড ক্রেডেনশিয়াল সমর্থিত নয়।' }));
+  ipcMain.handle('drive:saveWebhookUrl', () => ({ success: false, message: 'অফলাইন সংস্করণে Webhook সমর্থিত নয়।' }));
+  ipcMain.handle('drive:startOAuth', () => ({ success: false, authUrl: '', message: 'অফলাইন সংস্করণে OAuth সমর্থিত নয়।' }));
+  ipcMain.handle('drive:saveToken', () => ({ success: false, message: 'অফলাইন সংস্করণে Token সমর্থিত নয়।' }));
+  ipcMain.handle('drive:selectCredentialsFile', () => null);
 
   // Native Desktop Window Controls
   ipcMain.on('window-minimize', () => {
@@ -449,8 +430,8 @@ app.whenReady().then(initApp);
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
-    if (driveScheduler) {
-      driveScheduler.stopAll();
+    if (localBackupScheduler) {
+      localBackupScheduler.stopAll();
     }
     if (db) {
       db.close(); // Automatically triggers safety backup on application exit
