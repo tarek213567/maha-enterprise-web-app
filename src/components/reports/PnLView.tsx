@@ -30,6 +30,7 @@ import {
 import * as XLSX from 'xlsx';
 import { dbService } from '../../services/api';
 import { formatBanglaCurrency, formatDate, toBnDigits } from '../../utils/bengaliNumbers';
+import { getBstDateString } from '../../utils/banglaDate';
 import { totalKgToMonKg } from '../../utils/weightConverter';
 import { useTheme } from '../../context/ThemeContext';
 import { useSector } from '../../context/SectorContext';
@@ -42,10 +43,9 @@ export const PnLView: React.FC = () => {
   const isBn = digitMode === 'BN';
   const { activeSector, getSectorLabel, isJute } = useSector();
 
-  const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const todayStr = getBstDateString();
   const currentMonthStr = todayStr.substring(0, 7); // 'YYYY-MM'
-  const currentYearNum = now.getFullYear();
+  const currentYearNum = Number(todayStr.substring(0, 4));
 
   const { contact, proprietor } = useBusinessIdentity();
   // Active Tab
