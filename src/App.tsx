@@ -271,17 +271,17 @@ const AppContent: React.FC = () => {
       <PinLockOverlay />
 
       {/* 5. Dynamic Overrides Injector (CSS & UI configs backed by 60-day snapshots) */}
-      <AiDynamicOverrideInjector />
+      {!window.api && <AiDynamicOverrideInjector />}
 
       {/* 6. Cosmic Gemini Floating Sparkle Orb (46px x 46px) */}
-      <AiFloatingOrb onClick={() => setIsAiModalOpen(true)} />
+      {!window.api && <AiFloatingOrb onClick={() => setIsAiModalOpen(true)} />}
 
       {/* 7. Ai Manezar (Gemini 3 Flash) Cosmic-Dark Workspace Modal */}
-      <AiManezarModal
+      {!window.api && <AiManezarModal
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
         onNavigate={setCurrentTab}
-      />
+      />}
     </div>
   );
 };
