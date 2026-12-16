@@ -74,6 +74,7 @@ export const ExpenseView: React.FC = () => {
   const [accounts, setAccounts] = useState<ExpenseAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [accountLoadError, setAccountLoadError] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -93,14 +94,25 @@ export const ExpenseView: React.FC = () => {
     setLoading(true);
     setLoadError('');
     try {
-      const [nextExpenses, nextAccounts] = await Promise.all([
+      // Expense history is essential to the ledger; saved-account suggestions are optional.
+      // A failure to load accounts must never block a direct expense entry.
+      const [expenseResult, accountResult] = await Promise.allSettled([
         dbService.expenses.getAll(undefined, activeSector), dbService.expenses.getAccounts(activeSector),
       ]);
-      if (version === request.current) { setExpenses(nextExpenses); setAccounts(nextAccounts); }
-    } catch {
-      if (version === request.current) {
-        setExpenses([]); setAccounts([]);
-        setLoadError('খরচের হিসাব লোড করা যায়নি। আবার চেষ্টা করুন।');
+      if (version !== request.current) return;
+      if (expenseResult.status === 'fulfilled') {
+        setExpenses(expenseResult.value);
+        setLoadError('');
+      } else {
+        setExpenses([]);
+        setLoadError('খরচের তালিকা লোড করা যায়নি। আবার চেষ্টা করুন।');
+      }
+      if (accountResult.status === 'fulfilled') {
+        setAccounts(accountResult.value);
+        setAccountLoadError('');
+      } else {
+        setAccounts([]);
+        setAccountLoadError('আগের খরচের হিসাবের তালিকা লোড করা যায়নি। তবে হিসাব ছাড়াই সরাসরি খরচ এন্ট্রি করতে পারবেন।');
       }
     } finally {
       if (version === request.current) setLoading(false);
@@ -188,8 +200,13 @@ export const ExpenseView: React.FC = () => {
       void runWrite(async () => {
         const saved = id ? await dbService.expenses.updateAccount(id, data) : await dbService.expenses.createAccount(data);
         const legacy = assignAfterCreate;
-        closeEditor(); setMessage('খরচের হিসাব সংরক্ষিত হয়েছে।');
-        await load();
+        closeEditor();
+        setAccounts(current => {
+          const next = current.filter(account => account.id !== saved.id);
+          if (activeSector === 'all' || saved.sector === 'general' || saved.sector === activeSector) next.push(saved);
+          return next;
+        });
+        setMessage('খরচের হিসাব সংরক্ষিত হয়েছে।');
         if (legacy && !id) openTransaction(saved, legacy);
       });
       return;
@@ -197,11 +214,10 @@ export const ExpenseView: React.FC = () => {
     const f = editor.fields;
     const amount = parseSmartNumber(f.amount);
     if (!f.expenseDate || !Number.isFinite(amount) || amount <= 0) { setError('সঠিক তারিখ ও ধনাত্মক টাকার পরিমাণ দিন।'); return; }
-    if (!f.id && !f.account) { setError('একটি খরচের হিসাব নির্বাচন করুন।'); return; }
     const account = accountMap.get(Number(f.account));
     const payload = {
       expense_date:f.expenseDate, category:f.category, amount, account_id:account?.id ?? null,
-      paid_to:(f.id ? f.paidTo.trim() : account?.name) || f.paidTo.trim(), payment_mode:f.paymentMode, sector:f.sector, notes:f.notes.trim(),
+      paid_to:f.paidTo.trim() || account?.name || 'অন্যান্য', payment_mode:f.paymentMode, sector:f.sector, notes:f.notes.trim(),
     };
     void runWrite(async () => {
       if (f.id) await dbService.expenses.update(f.id, payload);
@@ -285,7 +301,13 @@ export const ExpenseView: React.FC = () => {
         <div className="flex gap-2 flex-wrap print:hidden">
           <button className={button + ' inline-flex items-center gap-1.5'} onClick={() => void dbService.system.print()}><Printer size={15} className="text-amber-500"/> খরচের খাতা প্রিন্ট</button>
           <button className={button + ' inline-flex items-center gap-1.5'} disabled={loading || !!loadError} onClick={() => openAccount()}><Plus size={15}/> নতুন খরচের হিসাব</button>
-          <button className={primary + ' inline-flex items-center gap-1.5'} disabled={loading || !!loadError || !accounts.length} onClick={() => openTransaction()}><Plus size={15}/> নতুন খরচ এন্ট্রি</button>
+          <button
+            type="button"
+            className={primary + ' inline-flex items-center gap-1.5'}
+            disabled={loading}
+            title="খরচের হিসাব ছাড়াই সরাসরি নতুন এন্ট্রি করুন"
+            onClick={() => openTransaction()}
+          ><Plus size={15}/> নতুন খরচ এন্ট্রি</button>
         </div>
       </section>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 print:hidden">
@@ -353,11 +375,17 @@ export const ExpenseView: React.FC = () => {
           const account = accountMap.get(Number(f.account));
           const allowedAccounts = f.id ? accounts.filter(a => a.sector === f.sector) : accounts;
           return <>
-            <label className="block text-xs font-semibold">খরচের হিসাব<select className={input} value={f.account} required={!f.id} autoFocus onChange={e => chooseAccount(f,e.target.value)}>
-              <option value="">{f.id ? 'কোনো হিসাবে যুক্ত নয় (পুরনো রেকর্ড)' : 'খরচের হিসাব নির্বাচন করুন'}</option>
-              {allowedAccounts.map(a => <option key={a.id} value={a.id}>{a.name} · {a.phone ? a.phone + ' · ' : ''}{getSectorLabel(a.sector)} · #{a.id}</option>)}
-            </select></label>
-            {!account && f.id && <label className="block text-xs font-semibold">যাকে দেওয়া হয়েছে<input className={input} value={f.paidTo} onChange={e => update({paidTo:e.target.value})}/></label>}
+            <label className="block text-xs font-semibold">প্রাপক / খরচের বিবরণ
+              <input className={input} value={f.paidTo} maxLength={160} placeholder="যেমন: গুদাম ভাড়া / করিম মিয়া" autoFocus onChange={e => update({paidTo:e.target.value})}/>
+            </label>
+            <label className="block text-xs font-semibold">আগের খরচের হিসাব (ঐচ্ছিক)
+              <select className={input} value={f.account} onChange={e => chooseAccount(f,e.target.value)}>
+                <option value="">{f.id ? 'কোনো হিসাবে যুক্ত নয় (পুরনো রেকর্ড)' : 'হিসাব ছাড়া সরাসরি এন্ট্রি করুন'}</option>
+                {allowedAccounts.map(a => <option key={a.id} value={a.id}>{a.name} · {a.phone ? a.phone + ' · ' : ''}{getSectorLabel(a.sector)} · #{a.id}</option>)}
+              </select>
+              <span className="mt-1 block text-[11px] font-normal text-[var(--text-secondary)]">আগের কোনো হিসাবের সাথে যুক্ত করতে চাইলে নির্বাচন করুন; না হলে ফাঁকা রাখুন।</span>
+              {accountLoadError && <span className="mt-1 block text-[11px] font-normal text-amber-700 dark:text-amber-300">{accountLoadError}</span>}
+            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="block text-xs font-semibold">তারিখ<input className={input} type="date" value={f.expenseDate} required onChange={e => update({expenseDate:e.target.value})}/></label>
               <label className="block text-xs font-semibold">পরিমাণ (৳)<input className={input} value={f.amount} inputMode="decimal" required onChange={e => update({amount:e.target.value})}/></label>
