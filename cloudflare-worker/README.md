@@ -29,7 +29,7 @@ Electron Desktop mode আলাদা local SQLite database ব্যবহা�
 
 Repository root-এর `wrangler.toml` production deployment-এর canonical config। এতে Worker entry, static assets, D1 binding, custom domain route এবং production environment নির্ধারিত আছে।
 
-`cloudflare-worker/wrangler.toml` একই config-এর subfolder-relative copy; দুই ফাইল পরিবর্তন করলে তাদের settings মিলিয়ে রাখতে হবে। সাধারণ GitHub Actions deployment repository root থেকে চলে।
+`cloudflare-worker/wrangler.toml` একটি subfolder-relative legacy config এবং এতে root config-এর সব setting (যেমন custom route ও placement) নেই। Production deployment-এর জন্য root-এর `wrangler.toml` ব্যবহার করুন; subfolder config দিয়ে deploy করার আগে প্রয়োজনীয় setting মিলিয়ে নিন। সাধারণ GitHub Actions deployment repository root থেকে চলে.
 
 ## ৩. Build ও Deploy
 
