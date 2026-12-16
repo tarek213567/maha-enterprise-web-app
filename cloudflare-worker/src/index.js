@@ -1323,7 +1323,7 @@ export default {
               if (entries.length > 0) {
                 const batchInserts = [];
                 for (const entry of entries) {
-                  const eDate = entry.date || new Date().toISOString().split('T')[0];
+                  const eDate = entry.date || getBstDateString();
                   const debitAmt = roundMoney(entry.debit || 0);
                   const creditAmt = roundMoney(entry.credit || 0);
                   if (debitAmt === 0 && creditAmt === 0) continue;
@@ -1491,7 +1491,7 @@ export default {
           const action = partyActionMatch[2];
           const body = await request.json();
           const amt = roundMoney(body.amount);
-          const entryDate = body.entry_date || new Date().toISOString().split('T')[0];
+          const entryDate = body.entry_date || getBstDateString();
           const isTest = body.is_test_draft ? 1 : 0;
 
           if (db) {
@@ -1565,7 +1565,7 @@ export default {
           const body = await request.json();
           const partyId = body.party_id;
           const amt = roundMoney(body.amount);
-          const entryDate = body.entry_date || new Date().toISOString().split('T')[0];
+          const entryDate = body.entry_date || getBstDateString();
           const desc = body.description || 'পূর্বের বকেয়া সমন্বয়';
 
           if (db) {
@@ -1725,7 +1725,7 @@ export default {
             else if (paidAmount <= 0) payMethod = 'DUE';
             else payMethod = 'PARTIAL';
 
-            const purDate = body.purchase_date || new Date().toISOString().split('T')[0];
+            const purDate = body.purchase_date || getBstDateString();
             const dateStr = purDate.replace(/-/g, '');
             const invoiceNo = `PUR-${dateStr}-${Date.now().toString().slice(-4)}`;
 
@@ -2025,7 +2025,7 @@ export default {
                 : 0
             );
 
-            const saleDate = body.sale_date || new Date().toISOString().split('T')[0];
+            const saleDate = body.sale_date || getBstDateString();
             const dateStr = saleDate.replace(/-/g, '');
             const invoiceNo = `SAL-${dateStr}-${Date.now().toString().slice(-4)}`;
 
@@ -2201,7 +2201,7 @@ export default {
           }
 
           const isTest = body.is_test_draft ? 1 : 0;
-          const dateStr = (body.sale_date || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+          const dateStr = (body.sale_date || getBstDateString()).replace(/-/g, '');
           const baseInvoiceNo = `SAL-${dateStr}-${Date.now().toString().slice(-4)}`;
 
           const custName = (body.customer_name || body.buyer_name || body.party_name || '').trim();
@@ -2760,7 +2760,7 @@ export default {
           const amt = roundMoney(body.amount);
           const partyId = body.party_id;
           const isTest = body.is_test_draft ? 1 : 0;
-          const entryDate = body.entry_date || new Date().toISOString().split('T')[0];
+          const entryDate = body.entry_date || getBstDateString();
 
           if (db) {
             const party = await db.prepare('SELECT * FROM parties WHERE id = ?').bind(partyId).first();
@@ -2840,7 +2840,7 @@ export default {
 
         // --- CASHBOOK ---
         if (url.pathname === '/api/cashbook') {
-          const date = url.searchParams.get('date') || new Date().toISOString().split('T')[0];
+          const date = url.searchParams.get('date') || getBstDateString();
           const sectorParam = url.searchParams.get('sector');
           const isSectorScoped = Boolean(sectorParam && sectorParam !== 'all');
 
@@ -3585,7 +3585,7 @@ export default {
         }
 
         if (url.pathname === '/api/reports/pnl') {
-          const startDate = url.searchParams.get('startDate') || new Date().toISOString().split('T')[0];
+          const startDate = url.searchParams.get('startDate') || getBstDateString();
           const endDate = url.searchParams.get('endDate') || startDate;
           const sectorParam = url.searchParams.get('sector');
           const isSectorScoped = Boolean(sectorParam && sectorParam !== 'all');
