@@ -1,3 +1,5 @@
+import { getBstDateString } from './verifiedLedger.js';
+
 export const GADDI = 'GADDI';
 export const expenseCategory = (row) => row.category_override || row.category;
 const categories = new Set(['RENT', GADDI, 'ELECTRICITY', 'SALARY', 'LABOR', 'FOOD_ENTERTAINMENT', 'TRANSPORT', 'REPAIR', 'TAX_LEGAL', 'MISC']);
@@ -146,7 +148,7 @@ export async function handleExpenseLedger({ db, url, request, sendJson, putInRec
 
   const body = await request.json().catch(() => ({}));
   const category = categoryOf(body.category ?? (old ? expenseCategory(old) : 'MISC'));
-  const expenseDate = text(body.expense_date ?? old?.expense_date ?? new Date().toISOString().slice(0,10));
+  const expenseDate = text(body.expense_date ?? old?.expense_date ?? getBstDateString());
   const date = new Date(expenseDate + 'T00:00:00Z');
   const amount = Math.round(Number(body.amount ?? old?.amount) * 100) / 100;
   const mode = body.payment_mode ?? old?.payment_mode ?? 'CASH';
