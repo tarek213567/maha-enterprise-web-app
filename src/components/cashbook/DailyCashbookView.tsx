@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { CashbookEntry, CashbookCategory } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { formatBanglaCurrency, formatDate, toBnDigits, parseSmartNumber, toBengaliDigits } from '../../utils/bengaliNumbers';
 import { useTheme } from '../../context/ThemeContext';
 import { useSector } from '../../context/SectorContext';
@@ -25,7 +26,7 @@ import { SectorType } from '../../../electron/types';
 
 export const DailyCashbookView: React.FC = () => {
   const { activeSector } = useSector();
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getBstDateString();
 
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [openingBalance, setOpeningBalance] = useState<number>(0);
