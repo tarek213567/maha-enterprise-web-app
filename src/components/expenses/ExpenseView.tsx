@@ -87,6 +87,7 @@ export const ExpenseView: React.FC = () => {
   const [ledgerRange, setLedgerRange] = useState<Range>(rangeEmpty);
   const [selectedKey, setSelectedKey] = useState('');
   const [assignAfterCreate, setAssignAfterCreate] = useState<Expense | null>(null);
+  const [continueToTransactionAfterAccount, setContinueToTransactionAfterAccount] = useState(false);
 
   const load = useCallback(async () => {
     const version = ++request.current;
@@ -142,9 +143,10 @@ export const ExpenseView: React.FC = () => {
 
   const closeLedger = () => { setSelectedKey(''); setLedgerRange(rangeEmpty); };
   const openLedger = (key:string) => { setLedgerRange(rangeEmpty); setSelectedKey(key); };
-  const closeEditor = () => { setEditor(null); setAssignAfterCreate(null); setError(''); };
-  function openAccount(account?: ExpenseAccount, legacy?: Expense) {
+  const closeEditor = () => { setEditor(null); setAssignAfterCreate(null); setContinueToTransactionAfterAccount(false); setError(''); };
+  function openAccount(account?: ExpenseAccount, legacy?: Expense, continueToTransaction = false) {
     setError(''); setMessage(''); setAssignAfterCreate(legacy ?? null);
+    setContinueToTransactionAfterAccount(continueToTransaction);
     setEditor({kind:'account',fields:account ? {...account} : {
       name:legacy?.paid_to || '', phone:'', address:'', category:legacy?.category || 'FOOD_ENTERTAINMENT', sector:legacy ? legacy.sector || 'general' : sectorDefault,
     }});
@@ -188,9 +190,16 @@ export const ExpenseView: React.FC = () => {
       void runWrite(async () => {
         const saved = id ? await dbService.expenses.updateAccount(id, data) : await dbService.expenses.createAccount(data);
         const legacy = assignAfterCreate;
-        closeEditor(); setMessage('খরচের হিসাব সংরক্ষিত হয়েছে।');
-        await load();
+        const continueToTransaction = continueToTransactionAfterAccount && !id;
+        closeEditor();
+        setAccounts(current => {
+          const next = current.filter(account => account.id !== saved.id);
+          if (activeSector === 'all' || saved.sector === 'general' || saved.sector === activeSector) next.push(saved);
+          return next;
+        });
+        setMessage('খরচের হিসাব সংরক্ষিত হয়েছে।');
         if (legacy && !id) openTransaction(saved, legacy);
+        else if (continueToTransaction) openTransaction(saved);
       });
       return;
     }
@@ -285,7 +294,13 @@ export const ExpenseView: React.FC = () => {
         <div className="flex gap-2 flex-wrap print:hidden">
           <button className={button + ' inline-flex items-center gap-1.5'} onClick={() => void dbService.system.print()}><Printer size={15} className="text-amber-500"/> খরচের খাতা প্রিন্ট</button>
           <button className={button + ' inline-flex items-center gap-1.5'} disabled={loading || !!loadError} onClick={() => openAccount()}><Plus size={15}/> নতুন খরচের হিসাব</button>
-          <button className={primary + ' inline-flex items-center gap-1.5'} disabled={loading || !!loadError || !accounts.length} onClick={() => openTransaction()}><Plus size={15}/> নতুন খরচ এন্ট্রি</button>
+          <button
+            type="button"
+            className={primary + ' inline-flex items-center gap-1.5'}
+            disabled={loading || !!loadError}
+            title={accounts.length ? 'নতুন খরচ এন্ট্রি করুন' : 'প্রথমে খরচের হিসাব তৈরি হবে, সংরক্ষণের পর এন্ট্রি ফর্ম খুলবে'}
+            onClick={() => accounts.length ? openTransaction() : openAccount(undefined, undefined, true)}
+          ><Plus size={15}/> নতুন খরচ এন্ট্রি</button>
         </div>
       </section>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 print:hidden">
@@ -341,6 +356,7 @@ export const ExpenseView: React.FC = () => {
           const f = editor.fields;
           const update = (patch:Partial<AccountForm>) => setEditor({kind:'account',fields:{...f,...patch}});
           return <>
+            {continueToTransactionAfterAccount && <p className="rounded-xl border border-emerald-600/30 bg-emerald-500/5 p-3 text-xs text-emerald-800 dark:text-emerald-200">প্রথমে খরচের হিসাব তৈরি করুন। সংরক্ষণ করলেই নতুন খরচ এন্ট্রির ফর্ম খুলবে।</p>}
             <label className="block text-xs font-semibold">ব্যক্তি / প্রতিষ্ঠান / হিসাবের নাম<input className={input} value={f.name} maxLength={160} onChange={e => update({name:e.target.value})} required autoFocus/></label>
             <label className="block text-xs font-semibold">মোবাইল নম্বর (ঐচ্ছিক)<input className={input} type="tel" value={f.phone} maxLength={30} onChange={e => update({phone:e.target.value})}/></label>
             <label className="block text-xs font-semibold">ঠিকানা (ঐচ্ছিক)<input className={input} value={f.address} maxLength={400} onChange={e => update({address:e.target.value})}/></label>
