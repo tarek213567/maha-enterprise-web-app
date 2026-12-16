@@ -1,3 +1,4 @@
+import { isPinAuthorized } from './security.js';
 import { createDatabaseSnapshot, recoverDatabaseSnapshot, SnapshotInputError, MAX_SNAPSHOT_BYTES } from './databaseSnapshot.js';
 import { initializeExpenseLedger, handleExpenseLedger } from './expenseLedger.js';
 import { prepareCustomers, saveCustomerImport } from './customerExcelImport.js';
@@ -716,7 +717,8 @@ async function ensureD1Initialized(db) {
 
     d1Initialized = true;
   } catch (err) {
-    console.error('[D1 Initialization Warning]:', err);
+    console.error('[D1 Initialization Failed]:', err);
+    throw err;
   }
 }
 
@@ -736,19 +738,32 @@ export default {
 
     const url = new URL(request.url);
     const db = env.DB;
+    let databaseInitError = null;
     if (db) {
-      await ensureD1Initialized(db);
+      try {
+        await ensureD1Initialized(db);
+      } catch (err) {
+        databaseInitError = err;
+        console.error('[D1 Readiness Failure]:', err);
+      }
     }
+    const databaseReady = Boolean(db) && !databaseInitError && d1Initialized;
 
     // 2. Health & Diagnostics Endpoints
     if (url.pathname === '/api/health' || url.pathname === '/health' || url.pathname === '/api/worker-health') {
+      const production = env.ENVIRONMENT === 'production';
       return sendJson({
-        status: 'ok',
+        status: databaseReady ? 'ok' : production ? 'error' : 'degraded',
         app: 'মাহা এন্টারপ্রাইজ (Maha Enterprise)',
         version: '1.5.0 PRO',
-        database: db ? 'Cloudflare D1 (SQLite Edge)' : 'In-Memory Fallback',
+        database: databaseReady ? 'Cloudflare D1 (SQLite Edge)' : db ? 'Cloudflare D1 (not ready)' : 'In-Memory Fallback',
         timestamp: new Date().toISOString(),
-      });
+      }, databaseReady || !production ? 200 : 503);
+    }
+
+    // Production requests must never fall back to volatile in-memory accounting data.
+    if (url.pathname.startsWith('/api/') && !databaseReady && (env.ENVIRONMENT === 'production' || db)) {
+      return sendJson({ success: false, error: 'ব্যবসার ডাটাবেজ এখন প্রস্তুত নয়। কোনো লেনদেন গ্রহণ করা হয়নি।' }, 503);
     }
 
     // 3. API Route Handler
@@ -829,7 +844,7 @@ export default {
         }
       }
 
-      if (incomingPin && !isSettingsPinUpdate && incomingPin !== activePin) {
+      if (!isSettingsPinUpdate && !isPinAuthorized(incomingPin, activePin)) {
         return sendJson({ success: false, error: 'অননুমোদিত এক্সেস: সঠিক পিন কোড প্রদান করুন' }, 401);
       }
 
