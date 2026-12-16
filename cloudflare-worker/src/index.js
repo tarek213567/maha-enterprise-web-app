@@ -3540,7 +3540,7 @@ export default {
             const mSalesStmt = isSectorScoped
               ? db.prepare(mSalesSql).bind(monthStart, today, sectorParam)
               : db.prepare(mSalesSql).bind(monthStart, today);
-            const monthlySales = await mSalesStmt.first().catch(() => ({ rev: 0, gp: 0 }));
+            const monthlySales = await mSalesStmt.first();
             monthlyRev = monthlySales?.rev || 0;
             monthlyGp = monthlySales?.gp || 0;
 
@@ -3550,10 +3550,10 @@ export default {
             const mExpStmt = isSectorScoped
               ? db.prepare(mExpSql).bind(monthStart, today, sectorParam)
               : db.prepare(mExpSql).bind(monthStart, today);
-            const expRow = await mExpStmt.first().catch(() => ({ s: 0 }));
+            const expRow = await mExpStmt.first();
             monthlyExp = expRow?.s || 0;
 
-            const shrinkRow = await db.prepare("SELECT COALESCE(SUM(cost_value), 0) as s FROM stock_adjustments WHERE adjustment_date >= ? AND adjustment_date <= ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0").bind(monthStart, today).first().catch(() => ({ s: 0 }));
+            const shrinkRow = await db.prepare("SELECT COALESCE(SUM(cost_value), 0) as s FROM stock_adjustments WHERE adjustment_date >= ? AND adjustment_date <= ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0").bind(monthStart, today).first();
             monthlyShrinkage = shrinkRow?.s || 0;
           }
 
