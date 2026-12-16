@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { app } from 'electron';
 import { runMigrations, APP_VERSION } from './migrations';
+import { getBstDateString } from '../../src/utils/banglaDate';
 import {
   roundMoney,
   roundWeight,
@@ -354,7 +355,7 @@ export class AppDatabase {
           `);
 
           for (const entry of entries) {
-            const eDate = entry.date || new Date().toISOString().split('T')[0];
+            const eDate = entry.date || getBstDateString();
             const debitAmt = roundMoney(entry.debit || 0);
             const creditAmt = roundMoney(entry.credit || 0);
             if (debitAmt === 0 && creditAmt === 0) continue;
@@ -1873,7 +1874,7 @@ export class AppDatabase {
 
   // ==================== DASHBOARD & P&L REPORT ====================
   public getDashboardStats(): DashboardStats {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getBstDateString();
     const monthStart = today.substring(0, 7) + '-01';
 
     const todayPur = this.db.prepare(`
