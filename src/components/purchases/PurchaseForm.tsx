@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Commodity, Party, PaymentMethod, Purchase } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { WeightInput } from '../common/WeightInput';
 import { PartyModal } from '../parties/PartyModal';
 import { formatBanglaCurrency, parseSmartNumber, toBengaliDigits } from '../../utils/bengaliNumbers';
@@ -28,7 +29,7 @@ export const PurchaseForm: React.FC<PurchaseFormProps> = ({
 }) => {
   const { digitMode } = useTheme();
   const isBn = digitMode === 'BN';
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getBstDateString();
 
   const [commodities, setCommodities] = useState<Commodity[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
