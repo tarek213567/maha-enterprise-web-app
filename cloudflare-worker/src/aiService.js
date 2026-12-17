@@ -108,7 +108,7 @@ export async function fetchLiveShopContext(db, inMemoryStore = null) {
   if (db) {
     const { results } = await db.prepare(`
       SELECT id, title, content, category, is_pinned FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 5
-    `).all().catch(() => ({ results: [] }));
+    `)).all();
     notes = results || [];
   } else if (inMemoryStore?.notes) {
     notes = inMemoryStore.notes.slice(0, 5);
@@ -119,7 +119,7 @@ export async function fetchLiveShopContext(db, inMemoryStore = null) {
   if (db) {
     const { results } = await db.prepare(`
       SELECT id, fact, category FROM AiMemory ORDER BY createdAt DESC LIMIT 15
-    `).all().catch(() => ({ results: [] }));
+    `)).all();
     memories = (results || []).map((m) => m.fact);
   }
 
@@ -128,7 +128,7 @@ export async function fetchLiveShopContext(db, inMemoryStore = null) {
   if (db) {
     const { results } = await db.prepare(`
       SELECT id, overrideType, targetKey, content, isActive FROM AiDynamicOverride WHERE isActive = 1
-    `).all().catch(() => ({ results: [] }));
+    `)).all();
     overrides = results || [];
   }
 
@@ -555,7 +555,7 @@ export async function executeAiAction(db, env, action) {
         party = await db.prepare('SELECT * FROM parties WHERE id = 2').first(); // Default walk-in retail buyer
       }
 
-      const invoiceNo = `SAL-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+      const invoiceNo = `SAL-${getBstDateString().replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
       const prevBal = Number(party.current_balance) || 0;
       const newBal = prevBal + dueAmount;
 
@@ -661,7 +661,7 @@ export async function executeAiAction(db, env, action) {
         party = await db.prepare('SELECT * FROM parties WHERE id = 1').first(); // Default walk-in supplier
       }
 
-      const lotNo = `PUR-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+      const lotNo = `PUR-${getBstDateString().replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
       const prevBal = Number(party.current_balance) || 0;
       const newBal = prevBal - dueAmount; // Supplier balance is negative for dues
 
