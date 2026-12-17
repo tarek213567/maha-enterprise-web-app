@@ -481,26 +481,48 @@ export async function executeAiAction(db, env, action) {
   const filter = action.filter || {};
   const description = action.description || 'Ai Manezar অ্যাকশন সম্পাদন';
 
+  const blockedFinancialActions = new Set([
+    'ADD_SALE', 'ADD_PURCHASE', 'ADD_RICE_PURCHASE',
+    'ADD_CUSTOMER_PAYMENT', 'ADD_SUPPLIER_PAYMENT', 'ADD_EXPENSE',
+  ]);
+  if (blockedFinancialActions.has(rawType)) {
+    return {
+      success: false,
+      error: 'নিরাপত্তা ও হিসাবের নির্ভুলতার জন্য AI থেকে সরাসরি আর্থিক লেনদেন পোস্ট করা বন্ধ রাখা হয়েছে। ক্রয়, বিক্রয়, আদায়, পরিশোধ ও খরচ সংশ্লিষ্ট মূল ফর্ম ব্যবহার করুন।',
+    };
+  }
+
   try {
     // ------------------------------------------------------------------------
     // ACTION 1: DYNAMIC DESIGN / CSS / UI OVERRIDE
     // ------------------------------------------------------------------------
     if (rawType === 'DYNAMIC_OVERRIDE' || rawType === 'APPLY_OVERRIDE') {
-      const overrideType = data.overrideType || 'CSS_THEME';
-      const targetKey = data.targetKey || `theme_${Date.now()}`;
+      const overrideType = String(data.overrideType || 'CSS_THEME').toUpperCase();
+      const targetKey = String(data.targetKey || `theme_${Date.now()}`).trim();
       const content = String(data.content || '').trim();
 
-      if (!content) return { success: false, error: 'ডিজাইন বা ওভাররাইড কোড প্রদান করুন' };
+      if (overrideType !== 'CSS_THEME') {
+        return { success: false, error: 'শুধু নিরাপদ CSS_THEME ওভাররাইড অনুমোদিত।' };
+      }
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(targetKey)) {
+        return { success: false, error: 'ওভাররাইডের Target Key সঠিক নয়।' };
+      }
+      if (!content || content.length > 12000) {
+        return { success: false, error: 'CSS কনটেন্ট খালি অথবা ১২,০০০ অক্ষরের বেশি।' };
+      }
+      if (/<\\/?script\\b|javascript:|@import\\b|url\\s*\\(|expression\\s*\\(|behavior\\s*:|-moz-binding|<\\/style|data:/i.test(content)) {
+        return { success: false, error: 'CSS-এ অনিরাপদ HTML, script বা external resource নিষিদ্ধ।' };
+      }
 
-      // Snapshot existing override if any
-      const existing = await db.prepare('SELECT * FROM AiDynamicOverride WHERE targetKey = ?').bind(targetKey).first().catch(() => null);
+      // Snapshot existing override before changing it. Snapshot failure aborts the update.
+      const existing = await db.prepare('SELECT * FROM AiDynamicOverride WHERE targetKey = ?').bind(targetKey).first();
       if (existing) {
         await createRecycleSnapshot(db, {
-          module_type: 'AI_OVERRIDE',
+          module_type: 'AI_OVERRIDE_EDIT',
           module_label: 'লাইভ ডিজাইন ওভাররাইড',
           original_id: existing.id,
           title: `ওভাররাইড পূর্বাবস্থা: ${targetKey}`,
-          payload: existing,
+          payload: { override: existing },
         });
       }
 
