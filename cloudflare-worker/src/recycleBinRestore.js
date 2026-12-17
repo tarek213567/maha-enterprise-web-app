@@ -41,6 +41,39 @@ async function upsertSnapshotRow(db, table, row, overrides, cache) {
   return db.prepare(sql).bind(...columns.map((key) => data[key] === undefined ? null : data[key]));
 }
 
+const EDITABLE_SNAPSHOT_COLUMNS = {
+  notes: new Set(['title', 'content', 'category', 'is_pinned']),
+  parties: new Set(['name', 'phone', 'address', 'notes', 'is_pinned']),
+  commodities: new Set(['name_bn', 'name_en', 'default_bag_weight_kg', 'notes']),
+  AiDynamicOverride: new Set(['targetKey', 'content', 'overrideType', 'isActive']),
+};
+
+async function updateSnapshotColumns(db, table, row, changedColumns, cache) {
+  if (!row || row.id === undefined || row.id === null) {
+    throw restoreError('পূর্বাবস্থার রেকর্ড আইডি পাওয়া যায়নি।', 409);
+  }
+  const tableAllowed = EDITABLE_SNAPSHOT_COLUMNS[table];
+  if (!tableAllowed || !Array.isArray(changedColumns) || !changedColumns.length) {
+    throw restoreError('এই Edit Snapshot Restore করার জন্য অনুমোদিত কলাম পাওয়া যায়নি।', 409);
+  }
+  const schemaColumns = await tableColumns(db, table, cache);
+  const columns = changedColumns.filter((column) => tableAllowed.has(column) && schemaColumns.has(column));
+  if (!columns.length || columns.length !== changedColumns.length) {
+    throw restoreError('Edit Snapshot-এ অননুমোদিত কলাম রয়েছে। কোনো ডেটা পরিবর্তন করা হয়নি।', 409);
+  }
+  const existing = await db.prepare('SELECT id FROM "' + table + '" WHERE id = ?').bind(row.id).first();
+  if (!existing) throw restoreError('যে রেকর্ডটি Edit হয়েছিল সেটি আর সক্রিয় নেই। আগে মূল রেকর্ড Restore করুন।', 409);
+
+  const setClauses = columns.map((column) => '"' + column + '" = ?');
+  const timestampColumn = table === 'AiDynamicOverride' ? '"updatedAt"' : '"updated_at"';
+  if (schemaColumns.has(timestampColumn.replaceAll('"', ''))) {
+    setClauses.push(timestampColumn + ' = CURRENT_TIMESTAMP');
+  }
+  return db.prepare(
+    'UPDATE "' + table + '" SET ' + setClauses.join(', ') + ' WHERE id = ?'
+  ).bind(...columns.map((column) => row[column] === undefined ? null : row[column]), row.id);
+}
+
 async function assertRestorable(db, table, id, label) {
   const existing = await db.prepare('SELECT * FROM "' + table + '" WHERE id = ?').bind(id).first();
   if (!existing) return;
@@ -337,24 +370,13 @@ export async function restoreRecycleBinItem(db, item, recId) {
     }, cache));
   } else if (moduleType === 'note_edit') {
     const note = payload.note || payload;
-    if (!note || !note.id) throw restoreError('নোটের পূর্বাবস্থা পাওয়া যায়নি।', 409);
-    statements.push(await upsertSnapshotRow(db, 'notes', note, {
-      is_deleted: 0, deleted_at: null,
-    }, cache));
+    statements.push(await updateSnapshotColumns(db, 'notes', note, payload.changedColumns, cache));
   } else if (moduleType === 'party_edit') {
     const party = payload.party || payload;
-    if (!party || !party.id) throw restoreError('হিসাবের পূর্বাবস্থা পাওয়া যায়নি।', 409);
-    statements.push(await upsertSnapshotRow(db, 'parties', party, {
-      sector: party.sector || sector || 'general',
-      is_active: 1, is_deleted: 0, deleted_at: null,
-    }, cache));
+    statements.push(await updateSnapshotColumns(db, 'parties', party, payload.changedColumns, cache));
   } else if (moduleType === 'commodity_edit') {
     const commodity = payload.commodity || payload;
-    if (!commodity || !commodity.id) throw restoreError('পণ্যের পূর্বাবস্থা পাওয়া যায়নি।', 409);
-    statements.push(await upsertSnapshotRow(db, 'commodities', commodity, {
-      sector: commodity.sector || sector || 'mustard',
-      is_active: 1, is_deleted: 0, deleted_at: null,
-    }, cache));
+    statements.push(await updateSnapshotColumns(db, 'commodities', commodity, payload.changedColumns, cache));
   } else if (moduleType === 'AI_OVERRIDE') {
     const override = payload.override || payload;
     if (!override || !override.id) throw restoreError('ডিজাইন ওভাররাইডের রেকর্ড পাওয়া যায়নি।', 409);
@@ -364,10 +386,7 @@ export async function restoreRecycleBinItem(db, item, recId) {
     }, cache));
   } else if (moduleType === 'AI_OVERRIDE_EDIT') {
     const override = payload.override || payload;
-    if (!override || !override.id) throw restoreError('ডিজাইন ওভাররাইডের পূর্বাবস্থা পাওয়া যায়নি।', 409);
-    statements.push(await upsertSnapshotRow(db, 'AiDynamicOverride', override, {
-      isActive: 1,
-    }, cache));
+    statements.push(await updateSnapshotColumns(db, 'AiDynamicOverride', override, payload.changedColumns, cache));
   } else if (moduleType === 'ledger') {
     const entry = payload.entry;
     if (!entry || !entry.id || !entry.party_id) throw restoreError('লেজার এন্ট্রি বা সংশ্লিষ্ট হিসাব পাওয়া যায়নি।', 409);
