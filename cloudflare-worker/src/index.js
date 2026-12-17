@@ -198,7 +198,7 @@ function extractIncomingPin(request, url) {
  * Resolves by partyId, exact phone, or exact name.
  * If not found, automatically creates the party record in D1 or in-memory store.
  */
-async function resolveOrCreateParty(db, partyId, partyName, partyPhone = '', partyType = 'SUPPLIER', isTest = 0, sector = 'mustard') {
+export async function resolveOrCreateParty(db, partyId, partyName, partyPhone = '', partyType = 'SUPPLIER', isTest = 0, sector = 'mustard') {
   const requiredType = partyType === 'SUPPLIER' ? 'SUPPLIER' : 'BUYER';
   const defaultName = requiredType === 'SUPPLIER' ? 'সাধারণ বিক্রেতা' : 'সাধারণ খুচরা ক্রেতা';
   const cleanName = (partyName && String(partyName).trim()) ? String(partyName).trim() : defaultName;
@@ -2876,20 +2876,16 @@ export default {
               // Check for date-specific opening override first
               let opening = null;
               if (!isSectorScoped) {
-                try {
-                  const override = await db.prepare('SELECT opening_balance FROM cashbook_overrides WHERE entry_date = ?').bind(date).first();
-                  if (override && override.opening_balance !== null && override.opening_balance !== undefined) {
-                    opening = Number(override.opening_balance);
-                  }
-                } catch (e) {}
+                const override = await db.prepare('SELECT opening_balance FROM cashbook_overrides WHERE entry_date = ?').bind(date).first();
+                if (override && override.opening_balance !== null && override.opening_balance !== undefined) {
+                  opening = Number(override.opening_balance);
+                }
 
                 if (opening === null) {
-                  try {
-                    const settingVal = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(`cashbook_opening_${date}`).first();
-                    if (settingVal && settingVal.value !== null && settingVal.value !== undefined) {
-                      opening = Number(settingVal.value);
-                    }
-                  } catch (e) {}
+                  const settingVal = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(`cashbook_opening_${date}`).first();
+                  if (settingVal && settingVal.value !== null && settingVal.value !== undefined) {
+                    opening = Number(settingVal.value);
+                  }
                 }
               }
 
@@ -2989,7 +2985,7 @@ export default {
             return sendJson({ success: true, date: targetDate, opening_balance: openingBalance });
           }
 
-          return sendJson({ success: true, date: targetDate, opening_balance: openingBalance });
+          return sendJson({ success: false, error: 'প্রারম্ভিক ক্যাশ জের সংরক্ষণের জন্য স্থায়ী ডাটাবেজ সংযোগ প্রয়োজন।' }, 503);
         }
 
         const cashbookIdMatch = url.pathname.match(/^\/api\/cashbook\/(\d+)$/);
