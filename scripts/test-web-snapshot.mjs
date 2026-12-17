@@ -157,6 +157,161 @@ const finalDaily=await call('/cashbook?date='+today);
 assert.equal(finalDaily.total_outflow,45);
 assert.equal(finalDaily.bank_expense,30);
 assert.equal(finalDaily.entries.filter(x=>x.reference_no==='EXPENSE_LEDGER').length,2);
+// Recycle-bin restore fixtures: verify sector preservation, inventory math and rollback safety.
+const restoreNow = new Date().toISOString();
+const restoreExpiry = new Date(Date.now() + 86400000).toISOString();
+function insertRestoreParty(id, name, type, sector, balance = 0) {
+  sql.prepare(`
+    INSERT INTO parties
+      (id,name,phone,address,party_type,sector,opening_balance,current_balance,notes,is_active,is_pinned,is_test_draft,is_deleted,deleted_at)
+    VALUES (?,?,?,?,?,?,?,?,?,1,0,0,0,NULL)
+  `).run(id,name,'','Restore fixture',type,sector,0,balance,'Restore test');
+}
+function insertRecycleFixture(id, moduleType, payload, amount = 0) {
+  sql.prepare(`
+    INSERT INTO recycle_bin (id,module_type,module_label,original_id,title,amount,payload_json,deleted_at,expires_at)
+    VALUES (?,?,?,?,?,?,?,?,?)
+  `).run(id,moduleType,moduleType,id,'Restore fixture: '+id,amount,JSON.stringify(payload),restoreNow,restoreExpiry);
+}
+
+// Purchase restore must retain the original sector and weight metadata, restore journals,
+// and recalculate WAC using the restored acquisition cost.
+insertRestoreParty(9801,'Restore Supplier','SUPPLIER','jute');
+sql.prepare('UPDATE commodities SET current_stock_kg=100,current_stock_bags=10,current_wac_per_kg=80,current_wac_per_mon=3200,is_active=1,is_deleted=0 WHERE id=3').run();
+sql.prepare(`
+  INSERT INTO purchases
+    (id,invoice_no,purchase_date,party_id,commodity_id,sector,purchase_scale_kg,billed_maund,actual_weight_kg,
+     extra_weight_kg,bags_count,gross_weight_kg,bag_deduction_kg,net_weight_kg,net_weight_mon,rate_per_mon,
+     gross_amount,total_landed_cost,cost_per_mon,cost_per_kg,payment_method,paid_amount,due_amount,
+     previous_wac_per_kg,new_wac_per_kg,is_test_draft,notes,is_deleted,deleted_at)
+  VALUES (9801,'TEST-PUR-RESTORE-9801',?,9801,3,'jute',40,2.5,100,0,2,100,0,100,2.5,4000,
+          10000,10000,4000,100,'PARTIAL',4000,6000,80,90,0,'purchase restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+sql.prepare(`
+  INSERT INTO party_ledger
+    (id,entry_date,party_id,sector,transaction_type,reference_id,reference_no,debit,credit,running_balance,is_test_draft,description,is_deleted,deleted_at)
+  VALUES (98011,?,9801,'jute','PURCHASE',9801,'TEST-PUR-RESTORE-9801',0,6000,-6000,0,'purchase restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+sql.prepare(`
+  INSERT INTO cashbook
+    (id,entry_date,sector,entry_type,category,amount,payment_mode,reference_id,reference_no,party_id,is_test_draft,description,is_deleted,deleted_at)
+  VALUES (98011,?,'jute','OUTFLOW','PURCHASE',4000,'CASH',9801,'TEST-PUR-RESTORE-9801',9801,0,'purchase restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+const purchaseSnapshot = sql.prepare('SELECT * FROM purchases WHERE id=9801').get();
+const purchaseLedgerSnapshot = sql.prepare('SELECT * FROM party_ledger WHERE id=98011').get();
+const purchaseCashSnapshot = sql.prepare('SELECT * FROM cashbook WHERE id=98011').get();
+insertRecycleFixture('REC-PUR-RESTORE-9801','purchase',{purchase:purchaseSnapshot,ledger:[purchaseLedgerSnapshot],cash:[purchaseCashSnapshot]},10000);
+await call('/recycle-bin/restore/REC-PUR-RESTORE-9801','POST');
+const restoredPurchase = sql.prepare('SELECT * FROM purchases WHERE id=9801').get();
+assert.equal(restoredPurchase.sector,'jute');
+assert.equal(restoredPurchase.purchase_scale_kg,40);
+assert.equal(restoredPurchase.billed_maund,2.5);
+assert.equal(restoredPurchase.actual_weight_kg,100);
+assert.equal(restoredPurchase.is_deleted,0);
+const restoredJute = sql.prepare('SELECT * FROM commodities WHERE id=3').get();
+assert.equal(restoredJute.current_stock_kg,200);
+assert.equal(restoredJute.current_stock_bags,12);
+assert.equal(restoredJute.current_wac_per_kg,90);
+assert.equal(restoredJute.current_wac_per_mon,3600);
+assert.equal(sql.prepare('SELECT current_balance FROM parties WHERE id=9801').get().current_balance,-6000);
+assert.equal(sql.prepare('SELECT running_balance FROM party_ledger WHERE id=98011').get().running_balance,-6000);
+assert.equal(sql.prepare('SELECT sector,is_deleted FROM cashbook WHERE id=98011').get().sector,'jute');
+assert.equal(sql.prepare('SELECT is_deleted FROM cashbook WHERE id=98011').get().is_deleted,0);
+
+// Sale restore must preserve transport metadata and sector, recalculate the party ledger,
+// and never silently clamp stock below zero.
+insertRestoreParty(9802,'Restore Buyer','BUYER','maize');
+sql.prepare('UPDATE commodities SET current_stock_kg=500,current_stock_bags=10,current_wac_per_kg=30,current_wac_per_mon=1200,is_active=1,is_deleted=0 WHERE id=2').run();
+sql.prepare(`
+  INSERT INTO sales
+    (id,invoice_no,sale_date,party_id,commodity_id,sector,bags_count,gross_weight_kg,bag_deduction_kg,
+     net_weight_kg,net_weight_mon,rate_per_mon,gross_amount,loading_charge,damaged_bag_deduction,
+     discount_amount,net_invoice_amount,payment_method,paid_amount,due_amount,previous_due,remaining_due,
+     vehicle_no,driver_name,driver_phone,destination,truck_no,transport_info,cogs_amount,realized_profit,
+     is_test_draft,notes,is_deleted,deleted_at)
+  VALUES (9802,'TEST-SALE-RESTORE-9802',?,9802,2,'maize',2,100,0,100,2.5,6000,15000,0,0,0,15000,
+          'PARTIAL',5000,10000,0,10000,'TRK-1','Test Driver','01700000000','Natore','TRK-902',
+          'Restored transport information',3000,12000,0,'sale restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+sql.prepare(`
+  INSERT INTO party_ledger
+    (id,entry_date,party_id,sector,transaction_type,reference_id,reference_no,debit,credit,running_balance,is_test_draft,description,is_deleted,deleted_at)
+  VALUES (98021,?,9802,'maize','SALE',9802,'TEST-SALE-RESTORE-9802',10000,0,10000,0,'sale restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+sql.prepare(`
+  INSERT INTO cashbook
+    (id,entry_date,sector,entry_type,category,amount,payment_mode,reference_id,reference_no,party_id,is_test_draft,description,is_deleted,deleted_at)
+  VALUES (98021,?,'maize','INFLOW','SALE_CASH',5000,'BANK',9802,'TEST-SALE-RESTORE-9802',9802,0,'sale restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+const saleSnapshot = sql.prepare('SELECT * FROM sales WHERE id=9802').get();
+const saleLedgerSnapshot = sql.prepare('SELECT * FROM party_ledger WHERE id=98021').get();
+const saleCashSnapshot = sql.prepare('SELECT * FROM cashbook WHERE id=98021').get();
+insertRecycleFixture('REC-SALE-RESTORE-9802','sale',{sales:[saleSnapshot],ledger:[saleLedgerSnapshot],cash:[saleCashSnapshot]},15000);
+await call('/recycle-bin/restore/REC-SALE-RESTORE-9802','POST');
+const restoredSale = sql.prepare('SELECT * FROM sales WHERE id=9802').get();
+assert.equal(restoredSale.sector,'maize');
+assert.equal(restoredSale.truck_no,'TRK-902');
+assert.equal(restoredSale.transport_info,'Restored transport information');
+assert.equal(restoredSale.is_deleted,0);
+const restoredMaize = sql.prepare('SELECT * FROM commodities WHERE id=2').get();
+assert.equal(restoredMaize.current_stock_kg,400);
+assert.equal(restoredMaize.current_stock_bags,8);
+assert.equal(sql.prepare('SELECT current_balance FROM parties WHERE id=9802').get().current_balance,10000);
+assert.equal(sql.prepare('SELECT running_balance FROM party_ledger WHERE id=98021').get().running_balance,10000);
+assert.equal(sql.prepare('SELECT sector,is_deleted FROM cashbook WHERE id=98021').get().sector,'maize');
+assert.equal(sql.prepare('SELECT is_deleted FROM cashbook WHERE id=98021').get().is_deleted,0);
+
+// Shrinkage restore must reverse the deletion's stock reversal exactly once.
+sql.prepare('UPDATE commodities SET current_stock_kg=210,current_stock_bags=13 WHERE id=3').run();
+sql.prepare(`
+  INSERT INTO stock_adjustments
+    (id,adjustment_date,commodity_id,adjustment_type,lost_weight_kg,lost_weight_mon,lost_bags,wac_at_time,cost_value,reason,is_test_draft,notes,is_deleted,deleted_at)
+  VALUES (9803,?,3,'SHRINKAGE',10,0.25,1,90,900,'Restore shrinkage fixture',0,'restore test',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+const shrinkageSnapshot = sql.prepare('SELECT * FROM stock_adjustments WHERE id=9803').get();
+insertRecycleFixture('REC-SHRINKAGE-9803','shrinkage',{adjustment:shrinkageSnapshot},900);
+await call('/recycle-bin/restore/REC-SHRINKAGE-9803','POST');
+assert.equal(sql.prepare('SELECT current_stock_kg FROM commodities WHERE id=3').get().current_stock_kg,200);
+assert.equal(sql.prepare('SELECT current_stock_bags FROM commodities WHERE id=3').get().current_stock_bags,12);
+assert.equal(sql.prepare('SELECT is_deleted FROM stock_adjustments WHERE id=9803').get().is_deleted,0);
+
+// Cashbook restore must reverse the balance change made by the delete operation.
+insertRestoreParty(9804,'Restore Cashbook Buyer','BUYER','mustard',12000);
+sql.prepare(`
+  INSERT INTO cashbook
+    (id,entry_date,sector,entry_type,category,amount,payment_mode,reference_id,reference_no,party_id,is_test_draft,description,is_deleted,deleted_at)
+  VALUES (98040,?,'mustard','INFLOW','DUE_COLLECTION',2000,'CASH',9804,'TEST-CASH-RESTORE-9804',9804,0,'cashbook restore fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+const cashbookSnapshot = sql.prepare('SELECT * FROM cashbook WHERE id=98040').get();
+insertRecycleFixture('REC-CASH-RESTORE-9804','cashbook',{entry:cashbookSnapshot},2000);
+await call('/recycle-bin/restore/REC-CASH-RESTORE-9804','POST');
+assert.equal(sql.prepare('SELECT current_balance FROM parties WHERE id=9804').get().current_balance,10000);
+assert.equal(sql.prepare('SELECT is_deleted FROM cashbook WHERE id=98040').get().is_deleted,0);
+
+// Insufficient stock, corrupt payloads and unsupported module types must leave the recycle item intact.
+insertRestoreParty(9805,'Insufficient Stock Buyer','BUYER','maize');
+sql.prepare('UPDATE commodities SET current_stock_kg=50,current_stock_bags=5 WHERE id=2').run();
+sql.prepare(`
+  INSERT INTO sales
+    (id,invoice_no,sale_date,party_id,commodity_id,sector,bags_count,gross_weight_kg,net_weight_kg,net_weight_mon,
+     rate_per_mon,gross_amount,net_invoice_amount,payment_method,paid_amount,due_amount,previous_due,remaining_due,
+     cogs_amount,realized_profit,is_test_draft,notes,is_deleted,deleted_at)
+  VALUES (9805,'TEST-SALE-INSUFFICIENT-9805',?,9805,2,'maize',2,100,100,2.5,2000,5000,5000,'DUE',0,5000,0,5000,3000,2000,0,'insufficient stock fixture',1,?)
+`).run(restoreNow.slice(0,10),restoreNow);
+const insufficientSale = sql.prepare('SELECT * FROM sales WHERE id=9805').get();
+insertRecycleFixture('REC-SALE-INSUFFICIENT-9805','sale',{sales:[insufficientSale],ledger:[],cash:[]},5000);
+await call('/recycle-bin/restore/REC-SALE-INSUFFICIENT-9805','POST',undefined,409);
+assert.equal(sql.prepare('SELECT current_stock_kg FROM commodities WHERE id=2').get().current_stock_kg,50);
+assert.equal(sql.prepare('SELECT is_deleted FROM sales WHERE id=9805').get().is_deleted,1);
+assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-SALE-INSUFFICIENT-9805'").get().id,'REC-SALE-INSUFFICIENT-9805');
+
+insertRecycleFixture('REC-BAD-JSON','unknown','{',0);
+await call('/recycle-bin/restore/REC-BAD-JSON','POST',undefined,409);
+assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-BAD-JSON'").get().id,'REC-BAD-JSON');
+insertRecycleFixture('REC-UNKNOWN-MODULE','unknown',{fixture:true},0);
+await call('/recycle-bin/restore/REC-UNKNOWN-MODULE','POST',undefined,409);
+assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-UNKNOWN-MODULE'").get().id,'REC-UNKNOWN-MODULE');
+
 const brokenWorker = (await import('../cloudflare-worker/src/index.js?broken-db-fixture')).default;
 const brokenDB = { prepare() { throw new Error('Synthetic D1 unavailable'); } };
 for (const path of ['/api/health', '/api/commodities']) {
