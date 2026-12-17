@@ -1,4 +1,4 @@
-import { isPinAuthorized } from './security.js';
+import { isPinAuthorized, checkPinAttemptLimit, recordPinAttempt } from './security.js';
 import { createDatabaseSnapshot, recoverDatabaseSnapshot, SnapshotInputError, MAX_SNAPSHOT_BYTES } from './databaseSnapshot.js';
 import { initializeExpenseLedger, handleExpenseLedger } from './expenseLedger.js';
 import { restoreRecycleBinItem } from './recycleBinRestore.js';
@@ -794,31 +794,50 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       const incomingPin = extractIncomingPin(request, url);
       
-      // Verify PIN Endpoint (Always public, authenticates candidate against D1)
+      // Verify PIN Endpoint with hashed-IP throttling.
       if (url.pathname === '/api/auth/verify-pin' && request.method === 'POST') {
+        const rate = await checkPinAttemptLimit(db, request);
+        if (rate.blocked) {
+          return sendJson({ success: false, valid: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।', retryAfterSeconds: rate.retryAfterSeconds }, 429);
+        }
         const body = await request.json().catch(() => ({}));
         const candidate = normalizePin(body.pin || incomingPin);
         const activePin = await getActivePin(db);
         const isValid = Boolean(candidate && candidate === activePin);
+        const attempt = isValid
+          ? (rate.attempts > 0 ? await recordPinAttempt(db, rate.key, true) : { blocked: false })
+          : await recordPinAttempt(db, rate.key, false);
+        if (attempt.blocked) {
+          return sendJson({ success: false, valid: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে। ৫ মিনিট পরে আবার চেষ্টা করুন।', retryAfterSeconds: attempt.retryAfterSeconds }, 429);
+        }
         return sendJson({ success: isValid, valid: isValid });
       }
 
-      // Dedicated PIN Change Endpoint (POST /api/settings/pin or /api/auth/change-pin)
+      // Dedicated PIN Change Endpoint with the same throttling as normal authentication.
       if ((url.pathname === '/api/settings/pin' || url.pathname === '/api/auth/change-pin') && request.method === 'POST') {
+        const rate = await checkPinAttemptLimit(db, request);
+        if (rate.blocked) {
+          return sendJson({ success: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।', retryAfterSeconds: rate.retryAfterSeconds }, 429);
+        }
         const body = await request.json().catch(() => ({}));
         const currentCandidate = normalizePin(body.currentPin || body.current_pin || incomingPin);
         const newCandidate = normalizePin(body.newPin || body.new_pin);
         const activePin = await getActivePin(db);
 
-        if (!newCandidate || newCandidate.length !== 4 || !/^\d{4}$/.test(newCandidate)) {
+        if (!newCandidate || newCandidate.length !== 4 || !/^\\d{4}$/.test(newCandidate)) {
           return sendJson({ success: false, error: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' }, 400);
         }
 
-        // A configured PIN is always required before any change.
         if (!activePin || currentCandidate !== activePin) {
-          return sendJson({ success: false, error: 'বর্তমান পিন কোডটি সঠিক নয়!' }, 403);
+          const attempt = await recordPinAttempt(db, rate.key, false);
+          return sendJson({
+            success: false,
+            error: 'বর্তমান পিন কোডটি সঠিক নয়!',
+            ...(attempt.blocked ? { retryAfterSeconds: attempt.retryAfterSeconds } : {}),
+          }, attempt.blocked ? 429 : 403);
         }
 
+        if (rate.attempts > 0) await recordPinAttempt(db, rate.key, true);
         await updateActivePinInDB(db, newCandidate);
         return sendJson({
           success: true,
@@ -842,35 +861,44 @@ export default {
         return sendJson({ version: '1.5.0 PRO' });
       }
 
-      // Check if this is a PIN change via /api/system/settings
-      let isSettingsPinUpdate = false;
+      // Read the settings body without consuming the original request stream.
       let settingsBody = null;
       if (url.pathname === '/api/system/settings' && request.method === 'POST') {
         try {
-          const cloned = request.clone();
-          settingsBody = await cloned.json();
-          if (settingsBody && (settingsBody.key === 'app_pin' || settingsBody.key === 'app_security_pin')) {
-            isSettingsPinUpdate = true;
-          }
+          settingsBody = await request.clone().json();
         } catch (_) {}
       }
 
-      // PIN Authorization Check for Protected Routes
+      // PIN Authorization Check for Protected Routes, with per-IP lockout.
       const activePin = await getActivePin(db);
-
-      // OWASP ASVS: Reject query-string PIN attempts strictly with 401 Unauthorized
+      const allowUnconfiguredPinInDevelopment = env.ENVIRONMENT !== 'production' && !activePin;
       if (url.searchParams.has('pin')) {
-        if (!incomingPin || incomingPin !== activePin) {
-          return sendJson({
-            success: false,
-            error: 'অননুমোদিত এক্সেস: URL কুয়েরি স্ট্রিং-এ পিন কোড দেওয়া নিষিদ্ধ (OWASP)। অনুগ্রহ করে X-App-Pin হেডার অথবা অথেনটিকেশন সেশন ব্যবহার করুন।',
-          }, 401);
+        const rate = await checkPinAttemptLimit(db, request);
+        if (rate.blocked) {
+          return sendJson({ success: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।', retryAfterSeconds: rate.retryAfterSeconds }, 429);
         }
+        const attempt = await recordPinAttempt(db, rate.key, false);
+        return sendJson({
+          success: false,
+          error: 'নিরাপত্তার কারণে URL query string-এ PIN গ্রহণ করা হয় না। X-App-Pin header ব্যবহার করুন।',
+          ...(attempt.blocked ? { retryAfterSeconds: attempt.retryAfterSeconds } : {}),
+        }, attempt.blocked ? 429 : 401);
       }
 
-      const allowUnconfiguredPinInDevelopment = env.ENVIRONMENT !== 'production' && !activePin;
-      if (!isSettingsPinUpdate && !allowUnconfiguredPinInDevelopment && !isPinAuthorized(incomingPin, activePin)) {
-        return sendJson({ success: false, error: 'অননুমোদিত এক্সেস: সঠিক পিন কোড প্রদান করুন' }, 401);
+      if (!allowUnconfiguredPinInDevelopment) {
+        const rate = await checkPinAttemptLimit(db, request);
+        if (rate.blocked) {
+          return sendJson({ success: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।', retryAfterSeconds: rate.retryAfterSeconds }, 429);
+        }
+        if (!isPinAuthorized(incomingPin, activePin)) {
+          const attempt = await recordPinAttempt(db, rate.key, false);
+          return sendJson({
+            success: false,
+            error: 'অননুমোদিত এক্সেস: সঠিক পিন কোড প্রদান করুন',
+            ...(attempt.blocked ? { retryAfterSeconds: attempt.retryAfterSeconds } : {}),
+          }, attempt.blocked ? 429 : 401);
+        }
+        if (rate.attempts > 0) await recordPinAttempt(db, rate.key, true);
       }
 
       try {
