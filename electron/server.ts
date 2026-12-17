@@ -155,11 +155,11 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
       const configuredPin = normalizeLocalPin(db.getSetting('app_security_pin') || db.getSetting('app_pin') || '');
       const providedPin = normalizeLocalPin(
         (req.headers['x-app-pin'] as string) ||
-        String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '')
+        String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
       );
 
       if (pathname === '/api/auth/status' && req.method === 'GET') {
-        return sendJson(res, 200, { isConfigured: /^\\d{4}$/.test(configuredPin) });
+        return sendJson(res, 200, { isConfigured: /^\d{4}$/.test(configuredPin) });
       }
 
       if (pathname === '/api/auth/verify-pin' && req.method === 'POST') {
@@ -169,11 +169,11 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
         }
         try {
           const body = await parseJsonBody(req);
-          if (!/^\\d{4}$/.test(configuredPin)) {
+          if (!/^\d{4}$/.test(configuredPin)) {
             return sendJson(res, 409, { success: false, valid: false, needsSetup: true, error: 'প্রথমে Desktop অ্যাপে নতুন PIN সেট করুন।' });
           }
           const candidate = normalizeLocalPin(body.pin || providedPin);
-          const valid = /^\\d{4}$/.test(candidate) && candidate === configuredPin;
+          const valid = /^\d{4}$/.test(candidate) && candidate === configuredPin;
           if (valid) {
             clearLocalPinFailures(req);
             return sendJson(res, 200, { success: true, valid: true });
@@ -202,7 +202,7 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
       }
 
       // Require an explicitly configured PIN before exposing any local business data.
-      if (!/^\\d{4}$/.test(configuredPin)) {
+      if (!/^\d{4}$/.test(configuredPin)) {
         return sendJson(res, 503, {
           success: false,
           needsSetup: true,
