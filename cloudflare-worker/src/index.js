@@ -199,91 +199,104 @@ function extractIncomingPin(request, url) {
  * If not found, automatically creates the party record in D1 or in-memory store.
  */
 async function resolveOrCreateParty(db, partyId, partyName, partyPhone = '', partyType = 'SUPPLIER', isTest = 0, sector = 'mustard') {
-  const defaultName = partyType === 'SUPPLIER' ? 'সাধারণ বিক্রেতা' : 'সাধারণ খুচরা ক্রেতা';
+  const requiredType = partyType === 'SUPPLIER' ? 'SUPPLIER' : 'BUYER';
+  const defaultName = requiredType === 'SUPPLIER' ? 'সাধারণ বিক্রেতা' : 'সাধারণ খুচরা ক্রেতা';
   const cleanName = (partyName && String(partyName).trim()) ? String(partyName).trim() : defaultName;
   const cleanPhone = (partyPhone && String(partyPhone).trim()) ? String(partyPhone).trim() : '';
+  const cleanSector = String(sector || 'mustard').trim() || 'mustard';
+  const placeholderPhones = new Set(['০১৭০০-০০০০০০', '01700000000', '01700-000000']);
+  const hasRealPhone = Boolean(cleanPhone && !placeholderPhones.has(cleanPhone));
+  const partyError = (message) => Object.assign(new Error(message), { status: 400 });
+  const matchesParty = (party) => {
+    const partySector = party.sector || 'mustard';
+    const sectorMatches = partySector === cleanSector || partySector === 'general';
+    const typeMatches = party.party_type === requiredType || party.party_type === 'BOTH';
+    return sectorMatches && typeMatches && party.is_active !== 0 && !party.is_deleted;
+  };
+
+  const suppliedId = partyId !== undefined && partyId !== null && String(partyId).trim() !== '';
+  if (suppliedId) {
+    const id = Number(partyId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw partyError('নির্বাচিত হিসাবের আইডি সঠিক নয়। আবার হিসাব নির্বাচন করুন।');
+    }
+    if (db) {
+      const party = await db.prepare(`
+        SELECT * FROM parties
+        WHERE id = ? AND is_active = 1 AND COALESCE(is_deleted, 0) = 0
+          AND COALESCE(sector, 'mustard') IN (?, 'general')
+          AND party_type IN (?, 'BOTH')
+      `).bind(id, cleanSector, requiredType).first();
+      if (!party) throw partyError('নির্বাচিত হিসাবটি সক্রিয় নয় অথবা এই সেক্টর/লেনদেনের জন্য উপযুক্ত নয়।');
+      return party;
+    }
+    const party = inMemoryStore.parties.find((entry) => Number(entry.id) === id && matchesParty(entry));
+    if (!party) throw partyError('নির্বাচিত হিসাবটি সক্রিয় নয় অথবা এই সেক্টর/লেনদেনের জন্য উপযুক্ত নয়।');
+    return party;
+  }
 
   if (db) {
     let party = null;
-    // 1. If positive numeric partyId provided, lookup by ID
-    if (partyId && Number(partyId) > 0) {
-      party = await db.prepare('SELECT * FROM parties WHERE id = ?').bind(Number(partyId)).first().catch(() => null);
-      if (party) return party;
+    if (hasRealPhone) {
+      party = await db.prepare(`
+        SELECT * FROM parties
+        WHERE name = ? AND phone = ? AND is_active = 1 AND COALESCE(is_deleted, 0) = 0
+          AND COALESCE(sector, 'mustard') IN (?, 'general')
+          AND party_type IN (?, 'BOTH')
+        ORDER BY id ASC LIMIT 1
+      `).bind(cleanName, cleanPhone, cleanSector, requiredType).first();
+    } else {
+      party = await db.prepare(`
+        SELECT * FROM parties
+        WHERE name = ? AND is_active = 1 AND COALESCE(is_deleted, 0) = 0
+          AND COALESCE(sector, 'mustard') IN (?, 'general')
+          AND party_type IN (?, 'BOTH')
+        ORDER BY id ASC LIMIT 1
+      `).bind(cleanName, cleanSector, requiredType).first();
     }
-
-    // 2. Lookup by exact name and phone
-    if (cleanPhone && cleanPhone !== '০১৭০০-০০০০০০' && cleanPhone !== ('017' + '0'.repeat(8))) {
-      party = await db.prepare('SELECT * FROM parties WHERE name = ? AND phone = ?').bind(cleanName, cleanPhone).first().catch(() => null);
-      if (party) return party;
-    }
-
-    // 3. Lookup by exact name
-    party = await db.prepare('SELECT * FROM parties WHERE name = ?').bind(cleanName).first().catch(() => null);
     if (party) return party;
 
-    // 4. Auto-create new party record in D1
-    const res = await db.prepare(`
+    const created = await db.prepare(`
       INSERT INTO parties (name, phone, address, party_type, sector, opening_balance, current_balance, notes, is_pinned, is_test_draft)
       VALUES (?, ?, ?, ?, ?, 0, 0, '', 0, ?)
+      RETURNING *
     `).bind(
       cleanName,
       cleanPhone || '০১৭০০-০০০০০০',
       'চাচকৈড় বাজার, গুরুদাসপুর',
-      partyType,
-      sector || 'mustard',
+      requiredType,
+      cleanSector,
       isTest ? 1 : 0
-    ).run().catch(() => null);
-
-    const newId = res?.meta?.last_row_id;
-    if (newId) {
-      party = await db.prepare('SELECT * FROM parties WHERE id = ?').bind(newId).first().catch(() => null);
-      if (party) return party;
-    }
-
-    // Fallback: lookup by name again
-    party = await db.prepare('SELECT * FROM parties WHERE name = ? ORDER BY id DESC').bind(cleanName).first().catch(() => null);
-    if (party) return party;
-
-    // Fallback: first party in DB
-    const firstParty = await db.prepare('SELECT * FROM parties ORDER BY id ASC LIMIT 1').first().catch(() => null);
-    if (firstParty) return firstParty;
-
-    return {
-      id: 1,
-      name: cleanName,
-      phone: cleanPhone || '০১৭০০-০০০০০০',
-      address: 'চাচকৈড় বাজার, গুরুদাসপুর',
-      party_type: partyType,
-      sector: sector || 'mustard',
-      current_balance: 0,
-      opening_balance: 0,
-    };
-  } else {
-    // In-memory fallback
-    if (partyId && Number(partyId) > 0) {
-      const p = inMemoryStore.parties.find(x => x.id === Number(partyId));
-      if (p) return p;
-    }
-    let p = inMemoryStore.parties.find(x => x.name === cleanName);
-    if (p) return p;
-
-    const newParty = {
-      id: inMemoryStore.parties.length + 1,
-      name: cleanName,
-      phone: cleanPhone || '০১৭০০-০০০০০০',
-      address: 'চাচকৈড় বাজার, গুরুদাসপুর',
-      party_type: partyType,
-      sector: sector || 'mustard',
-      opening_balance: 0,
-      current_balance: 0,
-      is_active: 1,
-      is_pinned: 0,
-    };
-    inMemoryStore.parties.push(newParty);
-    return newParty;
+    ).first();
+    if (!created) throw new Error('নতুন হিসাব তৈরি করা যায়নি। ডাটাবেজ থেকে কোনো রেকর্ড ফেরত আসেনি।');
+    return created;
   }
-}
 
+  const party = inMemoryStore.parties.find((entry) =>
+    entry.name === cleanName &&
+    matchesParty(entry) &&
+    (!hasRealPhone || entry.phone === cleanPhone)
+  );
+  if (party) return party;
+
+  const nextId = inMemoryStore.parties.reduce((max, entry) => Math.max(max, Number(entry.id) || 0), 0) + 1;
+  const newParty = {
+    id: nextId,
+    name: cleanName,
+    phone: cleanPhone || '০১৭০০-০০০০০০',
+    address: 'চাচকৈড় বাজার, গুরুদাসপুর',
+    party_type: requiredType,
+    sector: cleanSector,
+    opening_balance: 0,
+    current_balance: 0,
+    is_active: 1,
+    is_deleted: 0,
+    is_pinned: 0,
+    is_test_draft: isTest ? 1 : 0,
+  };
+  inMemoryStore.parties.push(newParty);
+  return newParty;
+}
 // 60-Day Recycle Bin Soft-Delete Helper
 async function putInRecycleBin(db, {
   module_type,
@@ -358,8 +371,11 @@ async function putInRecycleBin(db, {
 
 // Automatic D1 Initialization
 let d1Initialized = false;
+let d1InitializationPromise = null;
 async function ensureD1Initialized(db) {
-  if (d1Initialized || !db) return;
+  if (!db || d1Initialized) return;
+  if (d1InitializationPromise) return d1InitializationPromise;
+  d1InitializationPromise = (async () => {
   try {
     // D1 exec splits on newlines; prepare complete DDL statements instead.
     const existing = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='parties'").first();
@@ -637,7 +653,7 @@ async function ensureD1Initialized(db) {
       INSERT OR IGNORE INTO parties (id, name, phone, address, party_type, opening_balance, current_balance, notes, is_active, is_pinned) VALUES
       (1, 'সাধারণ বিক্রেতা', '', '', 'SUPPLIER', 0, 0, 'সাধারণ নগদ বিক্রেতা ও কৃষক', 1, 1),
       (2, 'সাধারণ খুচরা ক্রেতা', '', '', 'BUYER', 0, 0, 'সাধারণ নগদ ক্রেতা ও পাইকার', 1, 1);
-    `).catch(() => null);
+    `);
 
     // Check if initial commodities exist
     const countCheck = await db.prepare('SELECT COUNT(*) as c FROM commodities').first();
@@ -662,7 +678,7 @@ async function ensureD1Initialized(db) {
         ('mon_kg_rate', '40'),
 
         ('theme_mode', 'obsidian-gold');
-      `).catch(() => null);
+      `);
     }
     }
 
@@ -695,26 +711,29 @@ async function ensureD1Initialized(db) {
 
     if (!existing) {
       // Smart Data Categorization for existing commodities:
-      await db.exec(`UPDATE commodities SET sector = 'jute' WHERE (name_bn LIKE '%পাট%' OR name_en LIKE '%jute%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`).catch(() => null);
-      await db.exec(`UPDATE commodities SET sector = 'maize' WHERE (name_bn LIKE '%ভুট্টা%' OR name_en LIKE '%maize%' OR name_en LIKE '%corn%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`).catch(() => null);
-      await db.exec(`UPDATE commodities SET sector = 'mustard' WHERE sector IS NULL OR sector = '';`).catch(() => null);
+      await db.exec(`UPDATE commodities SET sector = 'jute' WHERE (name_bn LIKE '%পাট%' OR name_en LIKE '%jute%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`);
+      await db.exec(`UPDATE commodities SET sector = 'maize' WHERE (name_bn LIKE '%ভুট্টা%' OR name_en LIKE '%maize%' OR name_en LIKE '%corn%') AND (sector IS NULL OR sector = '' OR sector = 'mustard');`);
+      await db.exec(`UPDATE commodities SET sector = 'mustard' WHERE sector IS NULL OR sector = '';`);
 
       // Ensure preset varieties exist per sector:
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('তোষা পাট', 'Toshas Jute', 'jute', 0.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মেস্তা পাট', 'Mesta Jute', 'jute', 0.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('দেশি/বগি পাট', 'Deshi/Bogi Jute', 'jute', 0.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('শুকনা ভুট্টা', 'Dry Maize', 'maize', 75.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('কাঁচা/ভিজা ভুট্টা', 'Wet Maize', 'maize', 75.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মাঘী সরিষা', 'Maghi Mustard', 'mustard', 80.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('টোরি-৭ সরিষা', 'Tori-7 Mustard', 'mustard', 80.0);`).catch(() => null);
-      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('রাই সরিষা', 'Rai Mustard', 'mustard', 80.0);`).catch(() => null);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('তোষা পাট', 'Toshas Jute', 'jute', 0.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মেস্তা পাট', 'Mesta Jute', 'jute', 0.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('দেশি/বগি পাট', 'Deshi/Bogi Jute', 'jute', 0.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('শুকনা ভুট্টা', 'Dry Maize', 'maize', 75.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('কাঁচা/ভিজা ভুট্টা', 'Wet Maize', 'maize', 75.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('মাঘী সরিষা', 'Maghi Mustard', 'mustard', 80.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('টোরি-৭ সরিষা', 'Tori-7 Mustard', 'mustard', 80.0);`);
+      await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('রাই সরিষা', 'Rai Mustard', 'mustard', 80.0);`);
     }
 
     d1Initialized = true;
   } catch (err) {
+    d1InitializationPromise = null;
     console.error('[D1 Initialization Failed]:', err);
     throw err;
   }
+  })();
+  return d1InitializationPromise;
 }
 
 export default {
@@ -1878,8 +1897,8 @@ export default {
             const invNo = p.invoice_no;
 
             // Snapshot in recycle bin before deleting
-            const pleger = await db.prepare("SELECT * FROM party_ledger WHERE reference_no = ?").bind(invNo).all().catch(() => ({ results: [] }));
-            const pcash = await db.prepare("SELECT * FROM cashbook WHERE reference_no = ?").bind(invNo).all().catch(() => ({ results: [] }));
+            const pleger = await db.prepare("SELECT * FROM party_ledger WHERE reference_no = ?").bind(invNo).all();
+            const pcash = await db.prepare("SELECT * FROM cashbook WHERE reference_no = ?").bind(invNo).all();
             await putInRecycleBin(db, {
               module_type: 'purchase',
               module_label: 'শস্য ক্রয়',
@@ -2174,7 +2193,7 @@ export default {
 
             const customerName = (body.customer_name || body.buyer_name || body.party_name || '').trim();
             const customerPhone = (body.customer_phone || body.buyer_phone || body.phone || '').trim();
-            const party = await resolveOrCreateParty(null, body.party_id, customerName, customerPhone, 'BUYER', isTest);
+            const party = await resolveOrCreateParty(null, body.party_id, customerName, customerPhone, 'BUYER', isTest, body.sector || body.items?.[0]?.sector || 'mustard');
             const mockSale = {
               id: Date.now(),
               invoice_no: invoiceNo,
@@ -2206,7 +2225,7 @@ export default {
 
           const custName = (body.customer_name || body.buyer_name || body.party_name || '').trim();
           const custPhone = (body.customer_phone || body.buyer_phone || body.phone || '').trim();
-          const party = await resolveOrCreateParty(db, body.party_id, custName, custPhone, 'BUYER', isTest);
+          const party = await resolveOrCreateParty(db, body.party_id, custName, custPhone, 'BUYER', isTest, body.sector || body.items?.[0]?.sector || 'mustard');
           const partyId = party.id;
 
           const truckNo = (body.truck_no || body.vehicle_no || '').trim();
@@ -2484,8 +2503,8 @@ export default {
             const invNo = s.invoice_no;
 
             // Snapshot in recycle bin before deleting
-            const sleger = await db.prepare("SELECT * FROM party_ledger WHERE reference_no = ?").bind(invNo).all().catch(() => ({ results: [] }));
-            const scash = await db.prepare("SELECT * FROM cashbook WHERE reference_no = ?").bind(invNo).all().catch(() => ({ results: [] }));
+            const sleger = await db.prepare("SELECT * FROM party_ledger WHERE reference_no = ?").bind(invNo).all();
+            const scash = await db.prepare("SELECT * FROM cashbook WHERE reference_no = ?").bind(invNo).all();
             await putInRecycleBin(db, {
               module_type: 'sale',
               module_label: 'পাইকারি বিক্রয়',
@@ -2952,30 +2971,21 @@ export default {
           }
 
           if (db) {
-            await db.prepare(`
-              CREATE TABLE IF NOT EXISTS cashbook_overrides (
-                entry_date TEXT PRIMARY KEY,
-                opening_balance REAL NOT NULL,
-                notes TEXT,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-              )
-            `).run().catch(() => null);
-
-            await db.prepare(`
-              INSERT INTO cashbook_overrides (entry_date, opening_balance, notes, updated_at)
-              VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-              ON CONFLICT(entry_date) DO UPDATE SET
-                opening_balance = excluded.opening_balance,
-                notes = excluded.notes,
-                updated_at = CURRENT_TIMESTAMP
-            `).bind(targetDate, openingBalance, notes).run();
-
-            await db.prepare(`
-              INSERT INTO settings (key, value)
-              VALUES (?, ?)
-              ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            `).bind(`cashbook_opening_${targetDate}`, String(openingBalance)).run().catch(() => null);
-
+            await db.batch([
+              db.prepare(`
+                INSERT INTO cashbook_overrides (entry_date, opening_balance, notes, updated_at)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(entry_date) DO UPDATE SET
+                  opening_balance = excluded.opening_balance,
+                  notes = excluded.notes,
+                  updated_at = CURRENT_TIMESTAMP
+              `).bind(targetDate, openingBalance, notes),
+              db.prepare(`
+                INSERT INTO settings (key, value)
+                VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+              `).bind(`cashbook_opening_${targetDate}`, String(openingBalance)),
+            ]);
             return sendJson({ success: true, date: targetDate, opening_balance: openingBalance });
           }
 
@@ -3664,46 +3674,61 @@ export default {
         // --- SYSTEM (Settings, Backup, Purge) ---
         if (url.pathname === '/api/system/settings') {
           if (!activePin || incomingPin !== activePin) return sendJson({ success: false, error: 'সেটিংসের জন্য বর্তমান PIN প্রয়োজন।' }, 401);
+          const safeWebSettingKeys = new Set([
+            'org_name', 'sub_title', 'proprietor', 'contacts', 'location',
+            'theme_mode', 'digit_display', 'mon_kg_rate', 'dashboard_adjustments',
+            'backup_dir', 'auto_backup_on_exit',
+          ]);
           if (request.method === 'GET') {
             const map = {};
             if (db) {
-              const r1 = await db.prepare('SELECT key, value FROM app_settings').all().catch(() => ({ results: [] }));
-              for (const r of (r1.results || [])) map[r.key] = r.value;
-              const r2 = await db.prepare('SELECT key, value FROM settings').all().catch(() => ({ results: [] }));
+              const r1 = await db.prepare('SELECT key, value FROM app_settings').all();
+              for (const r of (r1.results || [])) {
+                if (safeWebSettingKeys.has(r.key)) map[r.key] = r.value;
+              }
+              const r2 = await db.prepare('SELECT key, value FROM settings').all();
               for (const r of (r2.results || [])) {
-                if (!map[r.key]) map[r.key] = r.value;
+                if (safeWebSettingKeys.has(r.key) && !Object.hasOwn(map, r.key)) map[r.key] = r.value;
               }
             } else {
-              Object.assign(map, inMemoryStore.settings);
+              for (const [key, value] of Object.entries(inMemoryStore.settings)) {
+                if (safeWebSettingKeys.has(key)) map[key] = value;
+              }
             }
-            delete map.app_pin;
-            delete map.app_security_pin;
             return sendJson(map);
           }
           if (request.method === 'POST') {
             const body = settingsBody || (await request.json().catch(() => ({})));
-            const key = body.key;
+            const key = typeof body.key === 'string' ? body.key.trim() : '';
             const value = body.value;
 
             if (key === 'app_pin' || key === 'app_security_pin') {
               const normPin = normalizePin(value);
-              if (!normPin || normPin.length !== 4 || !/^\d{4}$/.test(normPin)) {
+              if (!normPin || normPin.length !== 4 || !/^\\d{4}$/.test(normPin)) {
                 return sendJson({ success: false, error: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' }, 400);
               }
               await updateActivePinInDB(db, normPin);
               return sendJson({ success: true });
             }
 
+            if (!safeWebSettingKeys.has(key)) {
+              return sendJson({ success: false, error: 'এই সেটিং সাধারণ API দিয়ে পরিবর্তন করা যাবে না। নির্দিষ্ট নিরাপদ সেটিংস API ব্যবহার করুন।' }, 400);
+            }
+            if (value !== null && typeof value === 'object') {
+              return sendJson({ success: false, error: 'সেটিংসের মান অবশ্যই সাধারণ টেক্সট বা সংখ্যা হতে হবে।' }, 400);
+            }
+            const safeValue = String(value ?? '');
             if (db) {
-              await db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?').bind(key, value, value).run().catch(() => null);
-              await db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?').bind(key, value, value).run().catch(() => null);
+              await db.batch([
+                db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?').bind(key, safeValue, safeValue),
+                db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?').bind(key, safeValue, safeValue),
+              ]);
               return sendJson({ success: true });
             }
-            inMemoryStore.settings[key] = value;
+            inMemoryStore.settings[key] = safeValue;
             return sendJson({ success: true });
           }
         }
-
         if (url.pathname === '/api/system/version') {
           return sendJson({ version: '1.5.0 PRO' });
         }
@@ -4355,7 +4380,7 @@ export default {
         // 11. AI Memories
         if (url.pathname === '/api/ai/memories' && request.method === 'GET') {
           if (db) {
-            const { results } = await db.prepare('SELECT * FROM AiMemory ORDER BY createdAt DESC').all().catch(() => ({ results: [] }));
+            const { results } = await db.prepare('SELECT * FROM AiMemory ORDER BY createdAt DESC').all();
             return sendJson({ success: true, memories: results || [] });
           }
           return sendJson({ success: true, memories: [] });
@@ -4373,7 +4398,7 @@ export default {
         return sendJson({ success: false, error: 'Endpoint not found' }, 404);
       } catch (err) {
         console.error('[Worker API Error]:', err);
-        return sendJson({ success: false, error: err.message || 'Server Error' }, 500);
+        return sendJson({ success: false, error: err.message || 'Server Error' }, Number.isInteger(err.status) ? err.status : 500);
       }
     }
 
