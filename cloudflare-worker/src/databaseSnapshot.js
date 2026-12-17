@@ -8,7 +8,7 @@ const tables = [
   ['cashbook','id'], ['cashbook_overrides','entry_date'], ['notes','id'], ['recycle_bin','id'],
   ['app_settings','key'], ['settings','key'],
 ];
-const businessSettings = new Set(['org_name','subtitle','contacts','location','dashboard_adjustments','mon_in_kg','proprietor']);
+const businessSettings = new Set(['org_name','sub_title','contacts','location','dashboard_adjustments','mon_kg_rate','proprietor']);
 const settingsTable = (table) => table === 'settings' || table === 'app_settings';
 const isBusinessSetting = (key) => businessSettings.has(key) || /^cashbook_opening_\d{4}-\d{2}-\d{2}$/.test(key);
 const ident = (value) => {
