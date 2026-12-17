@@ -129,7 +129,8 @@ let inMemoryStore = {
 
 async function getActivePin(db) {
   if (!db) {
-    return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
+    const memoryPin = normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '');
+    return /^\d{4}$/.test(memoryPin) ? memoryPin : null;
   }
 
   // A D1 read failure must propagate; never authenticate from isolate-local stale state.
@@ -140,7 +141,8 @@ async function getActivePin(db) {
     ['app_settings', 'app_security_pin'],
   ]) {
     const row = await db.prepare('SELECT value FROM ' + table + ' WHERE key = ?').bind(key).first();
-    if (row && row.value) return normalizePin(row.value);
+    const candidate = normalizePin(row?.value || '');
+    if (/^\d{4}$/.test(candidate)) return candidate;
   }
   return null;
 }
