@@ -1067,8 +1067,8 @@ export const PartyLedgerView: React.FC = () => {
       {/* MODAL 3: ROYAL EXCEL-STYLE EDITABLE PARTY LEDGER MODAL    */}
       {/* ======================================================== */}
       {statementCustomer && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 border-2 border-emerald-600 dark:border-emerald-500/60 rounded-2xl max-w-7xl w-full shadow-2xl flex flex-col max-h-[94vh] overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
+        <div className={`fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto ${isWorkbookView ? 'maha-statement-print' : ''}`}>
+          <div className="maha-statement-print__dialog bg-white dark:bg-slate-900 border-2 border-emerald-600 dark:border-emerald-500/60 rounded-2xl max-w-7xl w-full shadow-2xl flex flex-col max-h-[94vh] overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
             {isWorkbookView ? (
               <div className="flex shrink-0 items-center justify-between gap-1 border-b border-neutral-700 bg-neutral-900 px-2 py-1.5 text-[11px] text-white print:hidden">
                 <span className="font-bold">লেজার স্টেটমেন্ট</span>
@@ -1255,7 +1255,7 @@ export const PartyLedgerView: React.FC = () => {
 
             </>}
             {/* 3. MAIN TABLE BODY */}
-            <div className={isWorkbookView ? 'flex-1 overflow-y-auto bg-black text-white' : 'flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/40'}>
+            <div className={isWorkbookView ? 'maha-statement-print__body flex-1 overflow-y-auto bg-white text-neutral-900' : 'flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/40'}>
               {isWebLedger && webEditRow && (
                 <form ref={webEditorRef} className="mb-4 space-y-2 rounded-xl border border-amber-400 bg-white p-3 text-xs text-slate-900 dark:bg-slate-900 dark:text-slate-100 print:hidden"
                   onSubmit={e => { e.preventDefault(); void handleSaveWebRow(); }}>
@@ -1504,7 +1504,7 @@ export const PartyLedgerView: React.FC = () => {
                   </table>
                 </div>
               ) : (
-                isWebLedger ? <CustomerStatementSheet customerName={statementCustomer.name} data={statementData} loading={loadingEntries} onEdit={handleStartEditRow} /> : (
+                isWebLedger ? <CustomerStatementSheet customer={statementCustomer} data={statementData} loading={loadingEntries} onEdit={handleStartEditRow} /> : (
                 /* ======================================================== */
                 /* TRADITIONAL DUAL SIDE-BY-SIDE TABLES (CRASH-PROOF)      */
                 /* ======================================================== */

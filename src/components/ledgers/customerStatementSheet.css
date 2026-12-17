@@ -1,74 +1,79 @@
-/* Customer Excel sheet: the workbook reference's 3/5 grid, colours, and compact rows. */
+/* Reference worksheet: a red account header, two ledger blocks and an external row index. */
 .maha-excel-sheet {
-  color: #f5f5f5;
-  background: #000;
+  background: #fff;
+  color: #111;
 }
 .maha-excel-sheet__scroll { overflow-x: auto; }
 .maha-excel-sheet table {
   width: 100%;
-  min-width: 302px;
+  min-width: 600px;
   border-collapse: collapse;
   table-layout: fixed;
   text-align: center;
-  line-height: 1.19;
-  font-size: clamp(9px, 2.6vw, 14px);
+  line-height: 1.2;
+  font-size: clamp(11px, 1.5vw, 14px);
 }
 .maha-excel-sheet .sheet-cell {
-  border: 1px solid #727272;
-  padding: 2px 3px;
+  border: 1px solid #222;
+  padding: 2px 4px;
   vertical-align: middle;
   overflow-wrap: anywhere;
 }
-.maha-excel-sheet thead th {
-  font-weight: 500;
-  white-space: nowrap;
-  padding-inline: 1px;
-}
 .maha-excel-sheet .sheet-name {
-  background: #43ff93;
-  color: #ffeb30;
-  text-shadow: 0 1px #255928, 0 -1px #255928, -1px 0 #255928, 1px 0 #255928;
-  height: clamp(54px, 13vw, 105px);
-  padding: 8px 4px;
-  font-weight: 700;
-  white-space: normal;
-  font-size: clamp(17px, 4vw, 29px);
-  border-color: #63d993;
+  background: #f00;
+  color: #111;
+  padding: .4rem .3rem .3rem;
+  font-weight: 600;
 }
-.maha-excel-sheet .sheet-deposit { background: #eb080c; }
-.maha-excel-sheet .sheet-expense { background: #777; }
-.maha-excel-sheet .sheet-deposit-date { background: #235d8c; }
-.maha-excel-sheet .sheet-method { background: #353535; }
-.maha-excel-sheet .sheet-deposit-amount { background: #659532; }
-.maha-excel-sheet .sheet-expense-date { background: #208ac3; }
-.maha-excel-sheet .sheet-type { background: #f6ba00; color: #292000; }
-.maha-excel-sheet .sheet-qty, .maha-excel-sheet .sheet-rate { background: #000; }
-.maha-excel-sheet .sheet-expense-amount { background: #40070b; color: #ff7474; }
-.maha-excel-sheet tbody td, .maha-excel-sheet tfoot { background: #000; }
+.maha-excel-sheet .sheet-title { font-size: clamp(20px, 4vw, 32px); }
+.maha-excel-sheet .sheet-address { font-size: clamp(14px, 2.6vw, 22px); }
+.maha-excel-sheet .sheet-account { font-size: clamp(11px, 1.8vw, 15px); }
+.maha-excel-sheet .sheet-groups th { background: #e2edde; font-weight: 500; }
+.maha-excel-sheet .sheet-labels th { background: #e3e3e3; font-weight: 500; }
 .maha-excel-sheet .sheet-number { text-align: right; font-variant-numeric: tabular-nums; }
+.maha-excel-sheet .sheet-left { text-align: left; }
 .maha-excel-sheet .sheet-date { white-space: nowrap; }
-.maha-excel-sheet .sheet-empty td { height: clamp(12px, 3.05vw, 23px); }
+.maha-excel-sheet .sheet-index-col { width: 2.4rem; }
+.maha-excel-sheet .sheet-index { border-bottom: 1px solid #e5e5e5; font-variant-numeric: tabular-nums; }
 .maha-excel-sheet .sheet-edit {
+  display: block;
+  margin-inline: auto;
   min-height: 17px;
-  min-width: 19px;
-  padding: 0 1px;
-  color: #ffdc64;
+  color: #065d37;
   text-decoration: underline;
   font-size: .9em;
-  line-height: 1.1;
 }
-.maha-excel-sheet .sheet-edit:focus-visible { outline: 2px solid #ffdc64; }
-@media (max-width: 430px) {
-  .maha-excel-sheet .sheet-cell { padding-inline: 1px; }
-}
+.maha-excel-sheet .sheet-edit:focus-visible,
+.maha-excel-sheet__scroll:focus-visible { outline: 2px solid #065d37; outline-offset: -2px; }
 @media print {
-  .maha-excel-sheet, .maha-excel-sheet tbody td, .maha-excel-sheet tfoot {
-    background: #fff !important;
-    color: #000 !important;
-  }
-  .maha-excel-sheet th:not(.sheet-name) { color: #000 !important; background: #eee !important; }
-  .maha-excel-sheet .sheet-name { text-shadow: none; color: #000; background: #baffd2; }
+  .maha-excel-sheet { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .maha-excel-sheet .sheet-edit { display: none; }
   .maha-excel-sheet__scroll { overflow: visible; }
   .maha-excel-sheet table { min-width: 0; }
+  .maha-excel-sheet thead { display: table-header-group; }
+  .maha-excel-sheet tfoot { display: table-row-group; }
+  .maha-excel-sheet tr { break-inside: avoid; }
+}
+
+@media print {
+  body:has(> .maha-statement-print) > :not(.maha-statement-print) { display: none !important; }
+  .maha-statement-print,
+  .maha-statement-print .maha-statement-print__dialog,
+  .maha-statement-print .maha-statement-print__body {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    transform: none !important;
+    animation: none !important;
+    backdrop-filter: none !important;
+  }
 }
