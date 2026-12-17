@@ -556,6 +556,15 @@ async function ensureD1Initialized(db) {
         value TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS auth_rate_limits (
+        ip_hash TEXT PRIMARY KEY,
+        window_start INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        blocked_until INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_blocked ON auth_rate_limits(blocked_until);
+
       CREATE TABLE IF NOT EXISTS recycle_bin (
         id TEXT PRIMARY KEY,
         module_type TEXT NOT NULL,
