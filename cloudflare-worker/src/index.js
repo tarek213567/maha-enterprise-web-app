@@ -736,6 +736,23 @@ async function ensureD1Initialized(db) {
       await db.exec(`INSERT OR IGNORE INTO commodities (name_bn, name_en, sector, default_bag_weight_kg) VALUES ('রাই সরিষা', 'Rai Mustard', 'mustard', 80.0);`);
     }
 
+    // Backfill safe business settings on existing D1 databases without overwriting user values.
+    const defaultSettings = [
+      ['org_name', 'মাহা এন্টারপ্রাইজ'],
+      ['sub_title', 'পাইকারি শস্য বাণিজ্য ও আড়তদারি | চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'],
+      ['proprietor', ''],
+      ['contacts', ''],
+      ['location', 'চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'],
+      ['theme_mode', 'obsidian-gold'],
+      ['mon_kg_rate', '40'],
+      ['dashboard_adjustments', '[]'],
+      ['auto_backup_on_exit', 'true'],
+    ];
+    await db.batch(defaultSettings.flatMap(([key, value]) => [
+      db.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)').bind(key, value),
+      db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(key, value),
+    ]));
+
     d1Initialized = true;
   } catch (err) {
     d1InitializationPromise = null;
