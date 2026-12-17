@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import worker from '../cloudflare-worker/src/index.js';
+import worker, { resolveOrCreateParty } from '../cloudflare-worker/src/index.js';
+import { generateRoyalExcelBuffer } from '../cloudflare-worker/src/royalExcelBackup.js';
 
 const sql = new DatabaseSync(':memory:', { enableDoubleQuotedStringLiterals: true, enableForeignKeyConstraints: true });
 sql.exec(readFileSync(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
@@ -50,13 +51,53 @@ async function call(path, method = 'GET', payload, expected = 200, pin = mockPin
 }
 
 await call('/health');
-sql.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_pin',?),('gemini_api_key','synthetic-test-fixture'),('dashboard_adjustments','[]')").run(mockPin);
+sql.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_pin',?),('gemini_api_key','synthetic-test-fixture'),('telegram_bot_token','synthetic-bot-fixture'),('telegram_chat_id','synthetic-chat-fixture'),('sms_api_key','synthetic-sms-fixture'),('sms_custom_url','https://sms.example.test/send?token=synthetic'),('dashboard_adjustments','[]')").run(mockPin);
+sql.prepare("INSERT OR REPLACE INTO app_settings (key,value) VALUES ('telegram_bot_token','synthetic-app-bot-fixture'),('gemini_api_key','synthetic-app-gemini-fixture'),('org_name','মাহা এন্টারপ্রাইজ')").run();
 await call('/system/settings', 'GET', undefined, 401, '');
 await call('/settings/pin', 'POST', { newPin:'0000' }, 403, '');
 assert.equal((await call('/auth/verify-pin', 'POST', {pin:mockPin}, 200, '')).valid,true);
 assert.equal((await call('/auth/verify-pin', 'POST', {pin:'invalid'}, 200, '')).valid,false);
-assert(!Object.hasOwn(await call('/system/settings'),'app_pin'));
+const publicSettings = await call('/system/settings');
+for (const secretKey of ['app_pin','app_security_pin','gemini_api_key','telegram_bot_token','telegram_chat_id','sms_api_key','sms_custom_url']) {
+  assert.equal(Object.hasOwn(publicSettings, secretKey), false, `General settings must not expose ${secretKey}`);
+}
+assert.equal(publicSettings.dashboard_adjustments, '[]');
+assert.equal(publicSettings.org_name, 'মাহা এন্টারপ্রাইজ');
+await call('/system/settings', 'POST', { key:'gemini_api_key', value:'must-not-overwrite' }, 400);
+assert.equal(sql.prepare("SELECT value FROM settings WHERE key='gemini_api_key'").get().value, 'synthetic-test-fixture');
+await call('/system/settings', 'POST', { key:'theme_mode', value:'obsidian-gold' });
+assert.equal(sql.prepare("SELECT value FROM settings WHERE key='theme_mode'").get().value, 'obsidian-gold');
+assert.equal(sql.prepare("SELECT value FROM app_settings WHERE key='theme_mode'").get().value, 'obsidian-gold');
 await call('/system/backup', 'POST', undefined, 401, '');
+const failingPartyDb = {
+  prepare() {
+    return { bind() { return this; }, async first() { throw new Error('Synthetic D1 party lookup failure'); } };
+  },
+};
+await assert.rejects(
+  () => resolveOrCreateParty(failingPartyDb, null, 'Synthetic Supplier', '01711000999', 'SUPPLIER', 0, 'jute'),
+  /Synthetic D1 party lookup failure/
+);
+const mismatchedPartyDb = {
+  prepare(statement) {
+    return {
+      bind() { return this; },
+      async first() { return null; },
+    };
+  },
+};
+await assert.rejects(
+  () => resolveOrCreateParty(mismatchedPartyDb, 987654, 'Wrong Sector Party', '', 'SUPPLIER', 0, 'jute'),
+  (error) => error.status === 400
+);
+
+const failingBackupDb = {
+  prepare() {
+    return { async all() { throw new Error('Synthetic D1 backup read failure'); } };
+  },
+};
+await assert.rejects(() => generateRoyalExcelBuffer(failingBackupDb), /Synthetic D1 backup read failure/);
+
 const row = { name:'Test Customer', phone:'', address:'Fixture', sector:'jute', opening_balance:100, current_balance:120, ledgerEntries:[{date:today,debit:20}] };
 await call('/parties/import-legacy-excel', 'POST', { mode:'customer', parties:[row,{...row,phone:'invalid'}] }, 400);
 assert.equal((await call('/parties?type=BUYER&sector=jute')).some(x=>x.name===row.name),false);
