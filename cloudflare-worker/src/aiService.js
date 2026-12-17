@@ -555,7 +555,7 @@ export async function executeAiAction(db, env, action) {
         party = await db.prepare('SELECT * FROM parties WHERE id = 2').first(); // Default walk-in retail buyer
       }
 
-      const invoiceNo = `SAL-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+      const invoiceNo = `SAL-${getBstDateString().replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
       const prevBal = Number(party.current_balance) || 0;
       const newBal = prevBal + dueAmount;
 
@@ -661,7 +661,7 @@ export async function executeAiAction(db, env, action) {
         party = await db.prepare('SELECT * FROM parties WHERE id = 1').first(); // Default walk-in supplier
       }
 
-      const lotNo = `PUR-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+      const lotNo = `PUR-${getBstDateString().replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
       const prevBal = Number(party.current_balance) || 0;
       const newBal = prevBal - dueAmount; // Supplier balance is negative for dues
 
