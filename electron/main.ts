@@ -93,7 +93,7 @@ function getConfiguredDesktopPin(): string {
   if (!db) return '';
   const settings = db.getSettings();
   const pin = normalizeDesktopPin(settings.app_pin || settings.app_security_pin || '');
-  return /^\\d{4}$/.test(pin) ? pin : '';
+  return /^\d{4}$/.test(pin) ? pin : '';
 }
 
 function createWindow() {
