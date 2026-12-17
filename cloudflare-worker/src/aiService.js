@@ -942,6 +942,14 @@ export async function executeAiAction(db, env, action) {
       if (table === 'AiDynamicOverride' && Number(existing.isActive || 0) !== 1) {
         return { success: false, error: 'নিষ্ক্রিয় ওভাররাইড AI দিয়ে পরিবর্তন করা যাবে না।' };
       }
+      if (table === 'AiDynamicOverride') {
+        const overrideType = String(existing.overrideType || '').toUpperCase();
+        const css = String(data.content ?? existing.content ?? '');
+        if (overrideType !== 'CSS_THEME' || !css || css.length > 12000 ||
+            /<\\/?script\\b|javascript:|@import\\b|url\\s*\\(|expression\\s*\\(|behavior\\s*:|-moz-binding|<\\/style|data:/i.test(css)) {
+          return { success: false, error: 'শুধু নিরাপদ CSS_THEME ওভাররাইড সম্পাদনা করা যাবে।' };
+        }
+      }
 
       const snapshotTypes = {
         notes: 'note_edit',
