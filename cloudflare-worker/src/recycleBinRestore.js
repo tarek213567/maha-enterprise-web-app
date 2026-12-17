@@ -166,7 +166,7 @@ export async function restoreRecycleBinItem(db, item, recId) {
     }
 
     statements.push(await upsertSnapshotRow(db, 'purchases', purchase, {
-      sector: purchase.sector || sector || 'mustard',
+      sector: purchase.sector || item.sector || 'mustard',
       is_deleted: 0, deleted_at: null,
     }, cache));
 
@@ -210,13 +210,18 @@ export async function restoreRecycleBinItem(db, item, recId) {
         throw restoreError('বিক্রয় রেকর্ডের প্রয়োজনীয় তথ্য অনুপস্থিত।', 409);
       }
       await assertRestorable(db, 'sales', sale.id, 'বিক্রয় রেকর্ড');
-      await requireActiveCommodity(db, sale.commodity_id);
+      const commodity = await requireActiveCommodity(db, sale.commodity_id);
       await requireActiveParty(db, sale.party_id);
 
       const weightKg = asNumber(sale.net_weight_kg);
       const bags = asNumber(sale.bags_count);
       if (weightKg <= 0 || bags < 0) throw restoreError('বিক্রয়ের ওজন সঠিক নয়।', 409);
-      const total = commodityTotals.get(Number(sale.commodity_id)) || { weightKg: 0, bags: 0 };
+      const total = commodityTotals.get(Number(sale.commodity_id)) || {
+        weightKg: 0,
+        bags: 0,
+        stockKg: asNumber(commodity.current_stock_kg),
+        stockBags: asNumber(commodity.current_stock_bags),
+      };
       total.weightKg += weightKg;
       total.bags += bags;
       commodityTotals.set(Number(sale.commodity_id), total);
@@ -225,12 +230,15 @@ export async function restoreRecycleBinItem(db, item, recId) {
       partyDeltas.set(Number(sale.party_id), (partyDeltas.get(Number(sale.party_id)) || 0) + delta);
 
       statements.push(await upsertSnapshotRow(db, 'sales', sale, {
-        sector: sale.sector || sector || 'mustard',
+        sector: sale.sector || item.sector || 'mustard',
         is_deleted: 0, deleted_at: null,
       }, cache));
     }
 
     for (const [commodityId, total] of commodityTotals) {
+      if (total.stockKg < total.weightKg || total.stockBags < total.bags) {
+        throw restoreError('বর্তমান স্টক যথেষ্ট নয়। স্টক সমন্বয় না করে বিক্রয় Restore করা হয়নি।', 409);
+      }
       statements.push(db.prepare([
         'UPDATE commodities SET',
         ' current_stock_kg = CASE WHEN COALESCE(current_stock_kg, 0) >= ? THEN COALESCE(current_stock_kg, 0) - ? ELSE NULL END,',
@@ -254,11 +262,14 @@ export async function restoreRecycleBinItem(db, item, recId) {
       throw restoreError('স্টক সমন্বয়ের রেকর্ড পাওয়া যায়নি। রিসাইকেল আইটেমটি রাখা হয়েছে।', 409);
     }
     await assertRestorable(db, 'stock_adjustments', adjustment.id, 'স্টক সমন্বয়');
-    await requireActiveCommodity(db, adjustment.commodity_id);
+    const commodity = await requireActiveCommodity(db, adjustment.commodity_id);
     const weightKg = asNumber(adjustment.lost_weight_kg);
     const bags = asNumber(adjustment.lost_bags);
     if (weightKg < 0 || bags < 0 || (weightKg === 0 && bags === 0)) {
       throw restoreError('স্টক সমন্বয়ের পরিমাণ সঠিক নয়।', 409);
+    }
+    if (asNumber(commodity.current_stock_kg) < weightKg || asNumber(commodity.current_stock_bags) < bags) {
+      throw restoreError('বর্তমান স্টক যথেষ্ট নয়। স্টক সমন্বয় না করে রেকর্ড Restore করা হয়নি।', 409);
     }
     statements.push(await upsertSnapshotRow(db, 'stock_adjustments', adjustment, {
       is_deleted: 0, deleted_at: null,
