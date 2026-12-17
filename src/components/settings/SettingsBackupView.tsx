@@ -41,6 +41,7 @@ import {
   Cpu,
 } from 'lucide-react';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { useTheme } from '../../context/ThemeContext';
 import { useSecurity } from '../../context/SecurityContext';
 import { APP_CONFIG } from '../../config/appConfig';
@@ -626,7 +627,7 @@ export const SettingsBackupView: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `maha-database-${new Date().toISOString().slice(0,10)}.json`;
+      link.download = `maha-database-${getBstDateString()}.json`;
       document.body.appendChild(link);
       link.click();
       link.remove();
