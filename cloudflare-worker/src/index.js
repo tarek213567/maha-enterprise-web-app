@@ -813,6 +813,12 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       const incomingPin = extractIncomingPin(request, url);
       
+      // Public status reveals only whether a PIN exists, never the PIN value.
+      if (url.pathname === '/api/auth/status' && request.method === 'GET') {
+        const activePin = await getActivePin(db);
+        return sendJson({ isConfigured: Boolean(activePin) });
+      }
+
       // Verify PIN Endpoint with hashed-IP throttling.
       if (url.pathname === '/api/auth/verify-pin' && request.method === 'POST') {
         const rate = await checkPinAttemptLimit(db, request);
