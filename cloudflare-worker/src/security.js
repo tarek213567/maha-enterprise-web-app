@@ -25,11 +25,12 @@ export async function checkPinAttemptLimit(db, request, now = Date.now()) {
   if (!db) return { key: null, blocked: false, retryAfterSeconds: 0 };
   const key = await rateLimitKey(request);
   const row = await db.prepare(
-    'SELECT blocked_until FROM auth_rate_limits WHERE ip_hash = ?'
+    'SELECT attempts, blocked_until FROM auth_rate_limits WHERE ip_hash = ?'
   ).bind(key).first();
   const blockedUntil = Number(row?.blocked_until || 0);
   return {
     key,
+    attempts: Number(row?.attempts || 0),
     blocked: blockedUntil > now,
     retryAfterSeconds: blockedUntil > now ? Math.ceil((blockedUntil - now) / 1000) : 0,
   };
