@@ -77,7 +77,7 @@ function verifyDesktopPin(candidate: unknown, configuredPin: string): boolean {
     pinFailureCount = 0;
   }
   const normalized = normalizeDesktopPin(candidate);
-  const valid = /^\\d{4}$/.test(normalized) && Boolean(configuredPin) && normalized === configuredPin;
+  const valid = /^\d{4}$/.test(normalized) && Boolean(configuredPin) && normalized === configuredPin;
   if (valid) {
     pinFailureCount = 0;
     pinFailureWindowStartedAt = now;
@@ -353,13 +353,13 @@ function initApp() {
 
   // Desktop PIN setup and verification. No shared/default PIN is used on first run.
   ipcMain.handle('auth:getPinStatus', () => ({
-    isConfigured: /^\\d{4}$/.test(getConfiguredDesktopPin()),
+    isConfigured: /^\d{4}$/.test(getConfiguredDesktopPin()),
   }));
   ipcMain.handle('auth:setupPin', (_, candidate: string) => {
     if (!db) return { success: false, message: 'ডাটাবেজ প্রস্তুত নয়।' };
     if (getConfiguredDesktopPin()) return { success: false, message: 'PIN ইতিমধ্যে সেট করা আছে।' };
     const pin = normalizeDesktopPin(candidate);
-    if (!/^\\d{4}$/.test(pin)) return { success: false, message: 'PIN অবশ্যই ৪ সংখ্যার হতে হবে।' };
+    if (!/^\d{4}$/.test(pin)) return { success: false, message: 'PIN অবশ্যই ৪ সংখ্যার হতে হবে।' };
     db.updateSetting('app_pin', pin);
     db.updateSetting('app_security_pin', pin);
     pinFailureCount = 0;
@@ -372,7 +372,7 @@ function initApp() {
   ipcMain.handle('auth:changePin', (_, currentCandidate: string, newCandidate: string) => {
     if (!db) return { success: false, message: 'ডাটাবেজ প্রস্তুত নয়।' };
     const newPin = normalizeDesktopPin(newCandidate);
-    if (!/^\\d{4}$/.test(newPin)) return { success: false, message: 'নতুন PIN অবশ্যই ৪ সংখ্যার হতে হবে।' };
+    if (!/^\d{4}$/.test(newPin)) return { success: false, message: 'নতুন PIN অবশ্যই ৪ সংখ্যার হতে হবে।' };
     if (!verifyDesktopPin(currentCandidate, getConfiguredDesktopPin())) {
       return { success: false, message: Date.now() < pinBlockedUntil ? 'অনেকবার ভুল PIN দেওয়া হয়েছে। ৫ মিনিট পরে আবার চেষ্টা করুন।' : 'বর্তমান PIN সঠিক নয়।' };
     }
