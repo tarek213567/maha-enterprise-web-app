@@ -451,26 +451,21 @@ export async function generateAndSendDailyAiAudit(db, env) {
 // 60-DAY RECYCLE BIN SNAPSHOT HELPER
 // ============================================================================
 export async function createRecycleSnapshot(db, { module_type, module_label, original_id, title, amount = 0, payload }) {
-  if (!db) return null;
+  if (!db) throw new Error('Recycle-bin snapshot requires a persistent database connection.');
   const snapshotId = `rb_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  try {
-    await db.prepare(`
-      INSERT INTO recycle_bin (id, module_type, module_label, original_id, title, amount, payload_json, deleted_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now', '+60 days'))
-    `).bind(
-      snapshotId,
-      module_type,
-      module_label || 'Ai Manezar পরিবর্তন স্ন্যাপশট',
-      String(original_id || snapshotId),
-      title || 'Ai Manezar দ্বারা পরিবর্তিত পূর্বাবস্থা',
-      Number(amount) || 0,
-      JSON.stringify(payload || {})
-    ).run();
-    return snapshotId;
-  } catch (e) {
-    console.warn('[RecycleBin Snapshot Error]:', e);
-    return null;
-  }
+  await db.prepare(`
+    INSERT INTO recycle_bin (id, module_type, module_label, original_id, title, amount, payload_json, deleted_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now', '+60 days'))
+  `).bind(
+    snapshotId,
+    module_type,
+    module_label || 'Ai Manezar পরিবর্তন স্ন্যাপশট',
+    String(original_id || snapshotId),
+    title || 'Ai Manezar দ্বারা পরিবর্তিত পূর্বাবস্থা',
+    Number(amount) || 0,
+    JSON.stringify(payload || {})
+  ).run();
+  return snapshotId;
 }
 
 // ============================================================================
