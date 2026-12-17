@@ -27,11 +27,18 @@ export interface PrivateCloudStatus {
 // ============================================================================
 // ১. White-Label Private Premium Cloud Configuration (v1.5.0 PRO)
 // ============================================================================
-export const API_TOKEN = '9038319945:AAFFZJoJvHaHdrhOuVP3QeEKKRjyFDx72Bk';
-export const TARGET_ID = '1904683489';
+// Credentials are injected at runtime and must never be committed to source control.
+export const API_TOKEN = String(process.env.MAHA_TELEGRAM_BOT_TOKEN || '').trim();
+export const TARGET_ID = String(process.env.MAHA_TELEGRAM_CHAT_ID || '').trim();
 export const FILE_PREFIX = 'Maha_Backup_';
-export const OWNER_LABEL = 'আল জাবির সরকার';
+export const OWNER_LABEL = 'Maha Enterprise';
 export const TARGET_FOLDER = 'Maha_Enterprise_Backups';
+
+function requirePrivateCloudCredentials(): void {
+  if (!API_TOKEN || !TARGET_ID) {
+    throw new Error('Private Cloud কনফিগার করা নেই। MAHA_TELEGRAM_BOT_TOKEN এবং MAHA_TELEGRAM_CHAT_ID environment variable সেট করুন।');
+  }
+}
 
 /**
  * ১. ক্লাউডে ডাটাবেজ ব্যাকআপ আপলোড (Upload Backup to Private Cloud)
@@ -43,6 +50,7 @@ export async function uploadBackupToCloud(databaseFilePath: string): Promise<{
   sizeFormatted?: string;
 }> {
   try {
+    requirePrivateCloudCredentials();
     if (!fs.existsSync(databaseFilePath)) {
       throw new Error(`ডাটাবেজ ফাইল পাওয়া যায়নি: ${databaseFilePath}`);
     }
@@ -92,6 +100,7 @@ export async function restoreLatestFromCloud(
   knownFileId?: string
 ): Promise<{ success: boolean; fileName: string }> {
   try {
+    requirePrivateCloudCredentials();
     let fileIdToRestore = knownFileId;
     let fileNameToRestore = 'Maha_Backup_Restored.sqlite';
 
@@ -158,30 +167,33 @@ export class PrivateCloudService {
   }
 
   public isConfigured(): boolean {
-    return true;
+    return Boolean(API_TOKEN && TARGET_ID);
   }
 
   public saveConfig(_token: string, _targetId: string): { success: boolean; message: string } {
-    return { success: true, message: 'প্রাইভেট প্রিমিয়াম সার্ভার কনফিগারেশন সক্রিয় রয়েছে।' };
+    return {
+      success: false,
+      message: 'নিরাপত্তার জন্য Telegram credentials অ্যাপের ডাটাবেজে সংরক্ষণ করা হয় না। MAHA_TELEGRAM_BOT_TOKEN এবং MAHA_TELEGRAM_CHAT_ID environment variable সেট করুন।',
+    };
   }
 
   public saveWebhookUrl(_url: string): { success: boolean; message: string } {
-    return { success: true, message: 'প্রাইভেট সার্ভার সক্রিয় রয়েছে।' };
+    return { success: false, message: 'এই Private Cloud সংযোগে Webhook URL সমর্থিত নয়। Environment variable ব্যবহার করুন।' };
   }
 
   public saveCredentials(_json: string): { success: boolean; message: string } {
-    return { success: true, message: 'প্রাইভেট সার্ভার সক্রিয় রয়েছে।' };
+    return { success: false, message: 'Credentials source code বা database-এ সংরক্ষণ করা হয় না। Environment variable ব্যবহার করুন।' };
   }
 
   public saveOAuthToken(_tokens: any): { success: boolean; message: string } {
-    return { success: true, message: 'প্রাইভেট সার্ভার সক্রিয় রয়েছে।' };
+    return { success: false, message: 'এই Private Cloud সংযোগে OAuth সমর্থিত নয়। Environment variable ব্যবহার করুন।' };
   }
 
   public async startOAuthFlow(): Promise<{ success: boolean; authUrl: string; message: string }> {
     return {
-      success: true,
+      success: false,
       authUrl: '',
-      message: 'প্রাইভেট সার্ভার সক্রিয় রয়েছে। কোনো বাহ্যিক অনুমোদনের প্রয়োজন নেই।',
+      message: 'এই Private Cloud সংযোগে OAuth প্রয়োজন নেই। Runtime environment variable কনফিগার করুন।',
     };
   }
 
@@ -192,15 +204,16 @@ export class PrivateCloudService {
     const settings = this.db.getSettings();
 
     return {
-      isConfigured: true,
+      isConfigured: this.isConfigured(),
       authType: 'private_cloud',
       ownerName: OWNER_LABEL,
-      targetId: TARGET_ID,
+      targetId: TARGET_ID || '',
       folderName: this.targetFolder,
       scheduleText: this.scheduleText,
       lastBackupTime: settings['last_cloud_backup_time'],
       lastBackupFile: settings['last_cloud_backup_file'],
       lastBackupId: settings['last_cloud_file_id'] || settings['last_telegram_file_id'],
+      ...(!this.isConfigured() ? { error: 'Telegram Private Cloud credentials runtime environment-এ সেট করা নেই।' } : {}),
     };
   }
 
