@@ -78,6 +78,7 @@ for (let attempt = 0; attempt < 4; attempt += 1) {
 }
 await call('/commodities','GET',undefined,429,'0000',{'CF-Connecting-IP':protectedIp});
 
+assert.equal((await call('/auth/status','GET',undefined,200,'')).isConfigured,true);
 const publicSettings = await call('/system/settings');
 for (const secretKey of ['app_pin','app_security_pin','gemini_api_key','telegram_bot_token','telegram_chat_id','sms_api_key','sms_custom_url']) {
   assert.equal(Object.hasOwn(publicSettings, secretKey), false, `General settings must not expose ${secretKey}`);
