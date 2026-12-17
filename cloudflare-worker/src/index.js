@@ -132,37 +132,39 @@ async function getActivePin(db) {
     return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
   }
 
-  // A D1 read failure must not silently fall back to an isolate-local PIN.
-  let row = await db.prepare("SELECT value FROM settings WHERE key = 'app_pin'").first();
-  if (row && row.value) return normalizePin(row.value);
-
-  row = await db.prepare("SELECT value FROM settings WHERE key = 'app_security_pin'").first();
-  if (row && row.value) return normalizePin(row.value);
-
-  row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_pin'").first();
-  if (row && row.value) return normalizePin(row.value);
-
-  row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_security_pin'").first();
-  if (row && row.value) return normalizePin(row.value);
-
+  // A D1 read failure must propagate; never authenticate from isolate-local stale state.
+  for (const [table, key] of [
+    ['settings', 'app_pin'],
+    ['settings', 'app_security_pin'],
+    ['app_settings', 'app_pin'],
+    ['app_settings', 'app_security_pin'],
+  ]) {
+    const row = await db.prepare('SELECT value FROM ' + table + ' WHERE key = ?').bind(key).first();
+    if (row && row.value) return normalizePin(row.value);
+  }
   return null;
 }
 
 async function updateActivePinInDB(db, newPin) {
   const norm = normalizePin(newPin);
+  if (!norm || norm.length !== 4 || !/^\\d{4}$/.test(norm)) {
+    throw new Error('নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!');
+  }
+
   if (!db) {
     inMemoryStore.settings.app_pin = norm;
     inMemoryStore.settings.app_security_pin = norm;
     return true;
   }
 
-  // Keep the duplicate compatibility keys in one atomic D1 batch.
+  // One atomic D1 batch prevents a partial PIN migration across compatibility keys.
   await db.batch([
     db.prepare("INSERT INTO settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
     db.prepare("INSERT INTO settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
     db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
     db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
   ]);
+
   inMemoryStore.settings.app_pin = norm;
   inMemoryStore.settings.app_security_pin = norm;
   return true;
