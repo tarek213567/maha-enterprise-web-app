@@ -870,6 +870,19 @@ export const dbService = {
   },
 
   auth: {
+    getPinStatus: async (): Promise<{ isConfigured: boolean }> => {
+      if (window.api?.auth?.getPinStatus) return window.api.auth.getPinStatus();
+      try {
+        return await apiFetch<{ isConfigured: boolean }>('/api/auth/status');
+      } catch {
+        // Web deployments do not expose first-run PIN setup through this client.
+        return { isConfigured: true };
+      }
+    },
+    setupPin: async (newPin: string): Promise<{ success: boolean; message: string }> => {
+      if (window.api?.auth?.setupPin) return window.api.auth.setupPin(newPin);
+      return { success: false, message: 'Web PIN setup অনুমোদিত নয়। প্রশাসকের সঙ্গে যোগাযোগ করুন।' };
+    },
     verifyPin: async (candidatePin: string): Promise<boolean> => {
       if (window.api?.auth?.verifyPin) return window.api.auth.verifyPin(candidatePin);
       try {
