@@ -79,6 +79,43 @@ function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
   res.end(JSON.stringify(data));
 }
 
+type PinRateState = { windowStartedAt: number; attempts: number; blockedUntil: number };
+const localPinRateLimits = new Map<string, PinRateState>();
+
+function normalizeLocalPin(value: unknown): string {
+  return String(value ?? '').replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit))).trim();
+}
+
+function checkLocalPinRateLimit(req: http.IncomingMessage): { blocked: boolean; retryAfterSeconds: number } {
+  const ip = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const state = localPinRateLimits.get(ip);
+  if (state && state.blockedUntil > now) {
+    return { blocked: true, retryAfterSeconds: Math.ceil((state.blockedUntil - now) / 1000) };
+  }
+  return { blocked: false, retryAfterSeconds: 0 };
+}
+
+function recordLocalPinFailure(req: http.IncomingMessage): { blocked: boolean; retryAfterSeconds: number } {
+  const ip = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  let state = localPinRateLimits.get(ip);
+  if (!state || now - state.windowStartedAt >= 60_000) {
+    state = { windowStartedAt: now, attempts: 0, blockedUntil: 0 };
+  }
+  state.attempts += 1;
+  if (state.attempts >= 5) state.blockedUntil = now + 5 * 60_000;
+  localPinRateLimits.set(ip, state);
+  return {
+    blocked: state.blockedUntil > now,
+    retryAfterSeconds: state.blockedUntil > now ? Math.ceil((state.blockedUntil - now) / 1000) : 0,
+  };
+}
+
+function clearLocalPinFailures(req: http.IncomingMessage): void {
+  localPinRateLimits.delete(req.socket.remoteAddress || 'unknown');
+}
+
 export function startLocalServer(db: AppDatabase, port: number = 3030): http.Server {
   const distDir = path.join(__dirname, '../dist');
 
@@ -110,15 +147,44 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
 
     // 1. API Route Handling
     if (pathname.startsWith('/api/')) {
-      // Security Check: PIN Verification (except for info and verify)
-      const configuredPin = db.getSetting('app_security_pin') || '5555';
-      const providedPin = (req.headers['x-app-pin'] as string) || (parsedUrl.query.pin as string);
+      // Never accept PINs in URLs: browser history, logs and referrers can expose them.
+      if (Object.prototype.hasOwnProperty.call(parsedUrl.query, 'pin')) {
+        return sendJson(res, 401, { success: false, error: 'URL query string PIN authentication is not supported.' });
+      }
 
-      if (pathname === '/api/auth/verify-pin') {
+      const configuredPin = normalizeLocalPin(db.getSetting('app_security_pin') || db.getSetting('app_pin') || '');
+      const providedPin = normalizeLocalPin(
+        (req.headers['x-app-pin'] as string) ||
+        String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '')
+      );
+
+      if (pathname === '/api/auth/status' && req.method === 'GET') {
+        return sendJson(res, 200, { isConfigured: /^\\d{4}$/.test(configuredPin) });
+      }
+
+      if (pathname === '/api/auth/verify-pin' && req.method === 'POST') {
+        const rate = checkLocalPinRateLimit(req);
+        if (rate.blocked) {
+          return sendJson(res, 429, { success: false, valid: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে।', retryAfterSeconds: rate.retryAfterSeconds });
+        }
         try {
           const body = await parseJsonBody(req);
-          const valid = (body.pin || providedPin) === configuredPin;
-          return sendJson(res, 200, { success: valid, valid });
+          if (!/^\\d{4}$/.test(configuredPin)) {
+            return sendJson(res, 409, { success: false, valid: false, needsSetup: true, error: 'প্রথমে Desktop অ্যাপে নতুন PIN সেট করুন।' });
+          }
+          const candidate = normalizeLocalPin(body.pin || providedPin);
+          const valid = /^\\d{4}$/.test(candidate) && candidate === configuredPin;
+          if (valid) {
+            clearLocalPinFailures(req);
+            return sendJson(res, 200, { success: true, valid: true });
+          }
+          const attempt = recordLocalPinFailure(req);
+          return sendJson(res, attempt.blocked ? 429 : 200, {
+            success: false,
+            valid: false,
+            error: 'ভুল PIN কোড।',
+            ...(attempt.blocked ? { retryAfterSeconds: attempt.retryAfterSeconds } : {}),
+          });
         } catch {
           return sendJson(res, 400, { success: false, error: 'Invalid payload' });
         }
@@ -135,13 +201,27 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
         });
       }
 
-      // Validate PIN for all data operations
-      if (!providedPin || providedPin !== configuredPin) {
-        return sendJson(res, 401, {
+      // Require an explicitly configured PIN before exposing any local business data.
+      if (!/^\\d{4}$/.test(configuredPin)) {
+        return sendJson(res, 503, {
           success: false,
-          error: 'অননুমোদিত এক্সেস: সঠিক পিন কোড প্রদান করুন (Invalid x-app-pin)',
+          needsSetup: true,
+          error: 'নিরাপত্তার জন্য প্রথমে Desktop অ্যাপে নতুন ৪ সংখ্যার PIN সেট করুন।',
         });
       }
+      const rate = checkLocalPinRateLimit(req);
+      if (rate.blocked) {
+        return sendJson(res, 429, { success: false, error: 'অনেকবার ভুল PIN দেওয়া হয়েছে।', retryAfterSeconds: rate.retryAfterSeconds });
+      }
+      if (!providedPin || providedPin !== configuredPin) {
+        const attempt = recordLocalPinFailure(req);
+        return sendJson(res, attempt.blocked ? 429 : 401, {
+          success: false,
+          error: 'অননুমোদিত এক্সেস: সঠিক PIN প্রদান করুন।',
+          ...(attempt.blocked ? { retryAfterSeconds: attempt.retryAfterSeconds } : {}),
+        });
+      }
+      clearLocalPinFailures(req);
 
       try {
         // --- COMMODITIES ---
