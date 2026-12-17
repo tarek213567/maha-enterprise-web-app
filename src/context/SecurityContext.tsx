@@ -90,11 +90,7 @@ export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const changePin = useCallback(async (currentPin: string, newPin: string): Promise<{ success: boolean; message: string }> => {
     const cleanedCurrent = String(currentPin).replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d).toString()).trim();
     const cleanedNew = String(newPin).replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d).toString()).trim();
-    const active = getActivePin();
-
-    if (cleanedCurrent !== active) {
-      return { success: false, message: 'বর্তমান পিন কোডটি সঠিক নয়!' };
-    }
+    // The persistent backend is authoritative; localStorage may contain an older cached PIN.
     if (!/^\d{4}$/.test(cleanedNew)) {
       return { success: false, message: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' };
     }
@@ -108,11 +104,11 @@ export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       sessionStorage.setItem('maha_pin', cleanedNew);
       sessionStorage.setItem('maha_app_pin', cleanedNew);
 
-      return { success: true, message: `পিন কোড সফলভাবে পরিবর্তন করা হয়েছে (নতুন পিন: ${cleanedNew})` };
+      return { success: true, message: 'পিন কোড সফলভাবে পরিবর্তন করা হয়েছে।' };
     } catch (err: any) {
       return { success: false, message: `পিন সংরক্ষণে সমস্যা: ${err?.message || 'অজানা ত্রুটি'}` };
     }
-  }, [getActivePin]);
+  }, []);
 
   // 30-Minute Inactivity Auto-Lock & Global Lock Event Listener
   useEffect(() => {
