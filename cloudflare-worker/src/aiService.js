@@ -510,7 +510,7 @@ export async function executeAiAction(db, env, action) {
       if (!content || content.length > 12000) {
         return { success: false, error: 'CSS কনটেন্ট খালি অথবা ১২,০০০ অক্ষরের বেশি।' };
       }
-      if (/<\\/?script\\b|javascript:|@import\\b|url\\s*\\(|expression\\s*\\(|behavior\\s*:|-moz-binding|<\\/style|data:/i.test(content)) {
+      if (/<\/?script\b|javascript:|@import\b|url\s*\(|expression\s*\(|behavior\s*:|-moz-binding|<\/style|data:/i.test(content)) {
         return { success: false, error: 'CSS-এ অনিরাপদ HTML, script বা external resource নিষিদ্ধ।' };
       }
 
