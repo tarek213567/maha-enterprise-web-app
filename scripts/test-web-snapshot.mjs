@@ -44,9 +44,9 @@ const DB = {
 };
 const mockPin = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-async function call(path, method = 'GET', payload, expected = 200, pin = mockPin) {
+async function call(path, method = 'GET', payload, expected = 200, pin = mockPin, extraHeaders = {}) {
   const response = await worker.fetch(new Request('https://local-test.invalid/api' + path, {
-    method, headers: { 'Content-Type': 'application/json', ...(pin ? { 'x-app-pin': pin } : {}) },
+    method, headers: { 'Content-Type': 'application/json', ...(pin ? { 'x-app-pin': pin } : {}), ...extraHeaders },
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
   }), { DB }, {});
   const data = await response.json();
@@ -62,6 +62,21 @@ await call('/system/settings', 'GET', undefined, 401, '');
 await call('/settings/pin', 'POST', { newPin:'0000' }, 403, '');
 assert.equal((await call('/auth/verify-pin', 'POST', {pin:mockPin}, 200, '')).valid,true);
 assert.equal((await call('/auth/verify-pin', 'POST', {pin:'invalid'}, 200, '')).valid,false);
+
+const verifyIp = '198.51.100.41';
+for (let attempt = 0; attempt < 4; attempt += 1) {
+  assert.equal((await call('/auth/verify-pin','POST',{pin:'0000'},200,mockPin,{'CF-Connecting-IP':verifyIp})).valid,false);
+}
+await call('/auth/verify-pin','POST',{pin:'0000'},429,mockPin,{'CF-Connecting-IP':verifyIp});
+await call('/auth/verify-pin','POST',{pin:mockPin},429,mockPin,{'CF-Connecting-IP':verifyIp});
+assert.equal((await call('/auth/verify-pin','POST',{pin:mockPin},200,mockPin,{'CF-Connecting-IP':'198.51.100.42'})).valid,true);
+
+const protectedIp = '198.51.100.43';
+for (let attempt = 0; attempt < 4; attempt += 1) {
+  await call('/commodities','GET',undefined,401,'0000',{'CF-Connecting-IP':protectedIp});
+}
+await call('/commodities','GET',undefined,429,'0000',{'CF-Connecting-IP':protectedIp});
+
 const publicSettings = await call('/system/settings');
 for (const secretKey of ['app_pin','app_security_pin','gemini_api_key','telegram_bot_token','telegram_chat_id','sms_api_key','sms_custom_url']) {
   assert.equal(Object.hasOwn(publicSettings, secretKey), false, `General settings must not expose ${secretKey}`);
