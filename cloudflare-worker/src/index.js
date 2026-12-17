@@ -3899,7 +3899,7 @@ export default {
                        (SELECT COUNT(*) FROM AiChatMessage WHERE sessionId = s.id) as messageCount
                 FROM AiChatSession s
                 ORDER BY s.isPinned DESC, s.updatedAt DESC
-              `).all().catch(() => ({ results: [] }));
+              `).all();
               return sendJson({ success: true, sessions: sessions || [] });
             }
             return sendJson({ success: true, sessions: [] });
@@ -3967,7 +3967,7 @@ export default {
               FROM AiChatMessage
               WHERE sessionId = ?
               ORDER BY createdAt ASC
-            `).bind(sessionId).all().catch(() => ({ results: [] }));
+            `).bind(sessionId).all();
             return sendJson({ success: true, messages: messages || [] });
           }
           return sendJson({ success: true, messages: [] });
@@ -4186,7 +4186,7 @@ export default {
           const result = await executeAiAction(db, env, action);
 
           if (result.success && messageId && db) {
-            await db.prepare('UPDATE AiChatMessage SET actionExecuted = 1 WHERE id = ?').bind(messageId).run().catch(() => {});
+            await db.prepare('UPDATE AiChatMessage SET actionExecuted = 1 WHERE id = ?').bind(messageId).run();
           }
 
           return sendJson(result, result.success ? 200 : 400);
@@ -4196,7 +4196,7 @@ export default {
         if (url.pathname === '/api/ai/overrides') {
           if (request.method === 'GET') {
             if (db) {
-              const { results } = await db.prepare('SELECT * FROM AiDynamicOverride ORDER BY updatedAt DESC').all().catch(() => ({ results: [] }));
+              const { results } = await db.prepare('SELECT * FROM AiDynamicOverride ORDER BY updatedAt DESC').all();
               return sendJson({ success: true, overrides: results || [] });
             }
             return sendJson({ success: true, overrides: [] });
@@ -4215,19 +4215,17 @@ export default {
         const overrideIdMatch = url.pathname.match(/^\/api\/ai\/overrides\/([^\/]+)$/);
         if (overrideIdMatch && (request.method === 'DELETE' || request.method === 'POST')) {
           const ovrId = overrideIdMatch[1];
-          if (db) {
-            const existing = await db.prepare('SELECT * FROM AiDynamicOverride WHERE id = ?').bind(ovrId).first().catch(() => null);
-            if (existing) {
-              await createRecycleSnapshot(db, {
-                module_type: 'AI_OVERRIDE',
-                module_label: 'লাইভ ডিজাইন ওভাররাইড',
-                original_id: ovrId,
-                title: `ডিলিট পূর্বাবস্থা: ${existing.targetKey}`,
-                payload: existing,
-              });
-              await db.prepare('DELETE FROM AiDynamicOverride WHERE id = ?').bind(ovrId).run();
-            }
-          }
+          if (!db) return sendJson({ success: false, error: 'ডাটাবেজ সংযুক্ত নেই।' }, 503);
+          const existing = await db.prepare('SELECT * FROM AiDynamicOverride WHERE id = ?').bind(ovrId).first();
+          if (!existing) return sendJson({ success: false, error: 'ওভাররাইডটি পাওয়া যায়নি।' }, 404);
+          await createRecycleSnapshot(db, {
+            module_type: 'AI_OVERRIDE',
+            module_label: 'লাইভ ডিজাইন ওভাররাইড',
+            original_id: ovrId,
+            title: `ডিলিট পূর্বাবস্থা: ${existing.targetKey}`,
+            payload: { override: existing },
+          });
+          await db.prepare('DELETE FROM AiDynamicOverride WHERE id = ?').bind(ovrId).run();
           return sendJson({ success: true, message: 'ওভাররাইডটি মুছে ৬০ দিনের রিসাইকেল বিনে নেওয়া হয়েছে' });
         }
 
