@@ -108,7 +108,7 @@ export async function fetchLiveShopContext(db, inMemoryStore = null) {
   if (db) {
     const { results } = await db.prepare(`
       SELECT id, title, content, category, is_pinned FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 5
-    `)).all();
+    `).all();
     notes = results || [];
   } else if (inMemoryStore?.notes) {
     notes = inMemoryStore.notes.slice(0, 5);
@@ -119,7 +119,7 @@ export async function fetchLiveShopContext(db, inMemoryStore = null) {
   if (db) {
     const { results } = await db.prepare(`
       SELECT id, fact, category FROM AiMemory ORDER BY createdAt DESC LIMIT 15
-    `)).all();
+    `).all();
     memories = (results || []).map((m) => m.fact);
   }
 
@@ -128,7 +128,7 @@ export async function fetchLiveShopContext(db, inMemoryStore = null) {
   if (db) {
     const { results } = await db.prepare(`
       SELECT id, overrideType, targetKey, content, isActive FROM AiDynamicOverride WHERE isActive = 1
-    `)).all();
+    `).all();
     overrides = results || [];
   }
 
