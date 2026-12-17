@@ -512,7 +512,7 @@ export async function executeAiAction(db, env, action) {
           module_label: 'লাইভ ডিজাইন ওভাররাইড',
           original_id: existing.id,
           title: `ওভাররাইড পূর্বাবস্থা: ${targetKey}`,
-          payload: { override: existing },
+          payload: { override: existing, changedColumns: ['overrideType', 'content', 'isActive'] },
         });
       }
 
@@ -950,12 +950,12 @@ export async function executeAiAction(db, env, action) {
         AiDynamicOverride: 'AI_OVERRIDE_EDIT',
       };
       const snapshotPayload = table === 'notes'
-        ? { note: existing }
+        ? { note: existing, changedColumns: requestedColumns }
         : table === 'parties'
-          ? { party: existing }
+          ? { party: existing, changedColumns: requestedColumns }
           : table === 'commodities'
-            ? { commodity: existing }
-            : { override: existing };
+            ? { commodity: existing, changedColumns: requestedColumns }
+            : { override: existing, changedColumns: requestedColumns };
       await createRecycleSnapshot(db, {
         module_type: snapshotTypes[table],
         module_label: table + ' এডিট পূর্বাবস্থা',
