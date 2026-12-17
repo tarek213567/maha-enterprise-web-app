@@ -8,62 +8,45 @@
  * metadata, amounts, and sectors ready for user inspection.
  */
 
-const https = require('https');
-
-// This script creates and deletes records through the live API. Never target production by default.
+// This script creates and soft-deletes test records. It is never run against a remote host by default.
 const BASE_URL = process.env.E2E_BASE_URL || '';
 const PIN = process.env.E2E_PIN || '';
 const ALLOW_MUTATIONS = process.env.E2E_ALLOW_MUTATIONS === 'true';
 const ALLOW_PRODUCTION = process.env.E2E_ALLOW_PRODUCTION_MUTATIONS === 'true';
+const CONFIRMED_HOST = process.env.E2E_CONFIRM_HOST || '';
 
 if (!BASE_URL || !PIN) {
   throw new Error('Set E2E_BASE_URL and E2E_PIN explicitly before running this mutating test.');
 }
 if (!ALLOW_MUTATIONS) {
-  throw new Error('Set E2E_ALLOW_MUTATIONS=true to confirm that this test creates and deletes test records.');
+  throw new Error('Set E2E_ALLOW_MUTATIONS=true to confirm that this test creates and soft-deletes test records.');
 }
 const target = new URL(BASE_URL);
 if (!['https:', 'http:'].includes(target.protocol)) {
   throw new Error('E2E_BASE_URL must use HTTP or HTTPS.');
 }
-if (target.hostname.endsWith('.workers.dev') && !ALLOW_PRODUCTION) {
-  throw new Error('Production Worker target blocked. Set E2E_ALLOW_PRODUCTION_MUTATIONS=true only when intentionally testing production.');
+const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(target.hostname);
+if (!isLoopback && (!ALLOW_PRODUCTION || CONFIRMED_HOST !== target.hostname)) {
+  throw new Error('Remote mutations are blocked. Set E2E_ALLOW_PRODUCTION_MUTATIONS=true and E2E_CONFIRM_HOST to the exact target hostname only when explicitly approved.');
 }
 
-function request(method, path, data = null) {
-  return new Promise((resolve, reject) => {
-    const url = new URL(path, BASE_URL);
-    const options = {
-      method,
-      hostname: url.hostname,
-      port: 443,
-      path: url.pathname + url.search,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-app-pin': PIN,
-        'x-auth-pin': PIN,
-      },
-    };
-
-    const req = https.request(options, (res) => {
-      let body = '';
-      res.on('data', (chunk) => (body += chunk));
-      res.on('end', () => {
-        try {
-          const parsed = JSON.parse(body);
-          resolve({ status: res.statusCode, data: parsed });
-        } catch (e) {
-          resolve({ status: res.statusCode, raw: body });
-        }
-      });
-    });
-
-    req.on('error', (e) => reject(e));
-    if (data) {
-      req.write(JSON.stringify(data));
-    }
-    req.end();
+async function request(method, path, data = null) {
+  const url = new URL(path, BASE_URL);
+  const response = await fetch(url, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-app-pin': PIN,
+      'x-auth-pin': PIN,
+    },
+    body: data === null ? undefined : JSON.stringify(data),
   });
+  const body = await response.text();
+  try {
+    return { status: response.status, data: JSON.parse(body) };
+  } catch {
+    return { status: response.status, raw: body };
+  }
 }
 
 async function run() {
