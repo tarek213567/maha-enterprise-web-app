@@ -92,7 +92,7 @@ function verifyDesktopPin(candidate: unknown, configuredPin: string): boolean {
 function getConfiguredDesktopPin(): string {
   if (!db) return '';
   const settings = db.getSettings();
-  return normalizeDesktopPin(settings.app_security_pin || settings.app_pin || '');
+  return normalizeDesktopPin(settings.app_pin || settings.app_security_pin || '');
 }
 
 function createWindow() {
