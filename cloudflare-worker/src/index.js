@@ -147,7 +147,7 @@ async function getActivePin(db) {
 
 async function updateActivePinInDB(db, newPin) {
   const norm = normalizePin(newPin);
-  if (!norm || norm.length !== 4 || !/^\\d{4}$/.test(norm)) {
+  if (!norm || norm.length !== 4 || !/^\d{4}$/.test(norm)) {
     throw new Error('নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!');
   }
 
