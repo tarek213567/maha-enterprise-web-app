@@ -56,8 +56,8 @@ async function call(path, method = 'GET', payload, expected = 200, pin = mockPin
 
 await Promise.all([call('/health'), call('/health')]);
 assert.equal(d1InitializationProbeCount, 1, 'Concurrent first requests must share one D1 initialization');
-sql.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_pin',?),('gemini_api_key','synthetic-test-fixture'),('telegram_bot_token','synthetic-bot-fixture'),('telegram_chat_id','synthetic-chat-fixture'),('sms_api_key','synthetic-sms-fixture'),('sms_custom_url','https://sms.example.test/send?token=synthetic'),('dashboard_adjustments','[]')").run(mockPin);
-sql.prepare("INSERT OR REPLACE INTO app_settings (key,value) VALUES ('telegram_bot_token','synthetic-app-bot-fixture'),('gemini_api_key','synthetic-app-gemini-fixture'),('org_name','মাহা এন্টারপ্রাইজ')").run();
+sql.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_pin',?),('gemini_api_key','synthetic-test-fixture'),('telegram_bot_token','synthetic-bot-fixture'),('telegram_chat_id','synthetic-chat-fixture'),('sms_api_key','synthetic-sms-fixture'),('sms_custom_url','https://sms.example.test/send?token=synthetic'),('dashboard_adjustments','[]'),('sub_title','পাইকারি শস্য বাণিজ্য'),('proprietor','Restore Test'),('contacts','01700000000'),('mon_kg_rate','40')").run(mockPin);
+sql.prepare("INSERT OR REPLACE INTO app_settings (key,value) VALUES ('telegram_bot_token','synthetic-app-bot-fixture'),('gemini_api_key','synthetic-app-gemini-fixture'),('sms_api_key','synthetic-app-sms-fixture'),('org_name','মাহা এন্টারপ্রাইজ')").run();
 await call('/system/settings', 'GET', undefined, 401, '');
 await call('/settings/pin', 'POST', { newPin:'0000' }, 403, '');
 assert.equal((await call('/auth/verify-pin', 'POST', {pin:mockPin}, 200, '')).valid,true);
@@ -147,8 +147,13 @@ assert.equal(daily.total_outflow,45); assert.equal(daily.bank_expense,30);
 const {backup} = await call('/system/backup','POST');
 assert.equal(backup.expenses.length,2);
 assert.equal(backup.expense_accounts.length,2);
-assert(backup.settings.some(x=>x.key==='dashboard_adjustments'));
-assert(![...backup.settings,...backup.app_settings].some(x=>['app_pin','app_security_pin','gemini_api_key'].includes(x.key)));
+const snapshotSettingKeys = new Set([...backup.settings,...backup.app_settings].map(x=>x.key));
+for (const key of ['org_name','sub_title','proprietor','contacts','location','mon_kg_rate','dashboard_adjustments']) {
+  assert(snapshotSettingKeys.has(key), `Business setting must survive backup: ${key}`);
+}
+for (const key of ['app_pin','app_security_pin','gemini_api_key','telegram_bot_token','telegram_chat_id','sms_api_key','sms_custom_url']) {
+  assert(!snapshotSettingKeys.has(key), `Secret must not be exported in business backup: ${key}`);
+}
 await call('/system/restore','POST',{backup},401,'');
 await call('/system/restore','POST',{filePath:'fake.json'},400);
 assert.equal((await call('/system/restore','POST',{backup})).inserted,0);
