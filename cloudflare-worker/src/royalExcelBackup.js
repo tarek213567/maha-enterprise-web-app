@@ -299,13 +299,13 @@ export async function generateRoyalExcelBuffer(db) {
     expensesRes,
     adjustmentsRes,
   ] = await Promise.all([
-    db.prepare('SELECT * FROM commodities ORDER BY id ASC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM parties ORDER BY id ASC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM purchases ORDER BY id DESC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM sales ORDER BY id DESC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM cashbook ORDER BY id DESC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM expenses ORDER BY id DESC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM stock_adjustments ORDER BY id DESC').all().catch(() => ({ results: [] })),
+    db.prepare('SELECT * FROM commodities ORDER BY id ASC').all(),
+    db.prepare('SELECT * FROM parties ORDER BY id ASC').all(),
+    db.prepare('SELECT * FROM purchases ORDER BY id DESC').all(),
+    db.prepare('SELECT * FROM sales ORDER BY id DESC').all(),
+    db.prepare('SELECT * FROM cashbook ORDER BY id DESC').all(),
+    db.prepare('SELECT * FROM expenses ORDER BY id DESC').all(),
+    db.prepare('SELECT * FROM stock_adjustments ORDER BY id DESC').all(),
   ]);
 
   const commodities = commoditiesRes.results || [];
@@ -1104,7 +1104,7 @@ export async function sendExcelBackupToTelegram(env, triggerType = 'AUTO_SCHEDUL
   }
 
   const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-  let fileName = `Maha_Enterprise_Backup_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  let fileName = `Maha_Enterprise_Backup_${getDhakaInfo().fileTimestamp}.xlsx`;
   let fileSizeFormatted = '0 KB';
 
   try {
