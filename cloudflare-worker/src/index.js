@@ -3704,7 +3704,7 @@ export default {
 
             if (key === 'app_pin' || key === 'app_security_pin') {
               const normPin = normalizePin(value);
-              if (!normPin || normPin.length !== 4 || !/\d{4}$/.test(normPin)) {
+              if (!normPin || normPin.length !== 4 || !/^\d{4}$/.test(normPin)) {
                 return sendJson({ success: false, error: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' }, 400);
               }
               await updateActivePinInDB(db, normPin);
