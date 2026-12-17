@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import worker, { resolveOrCreateParty } from '../cloudflare-worker/src/index.js';
 import { generateRoyalExcelBuffer } from '../cloudflare-worker/src/royalExcelBackup.js';
+import { createRecycleSnapshot, executeAiAction } from '../cloudflare-worker/src/aiService.js';
 
 const sql = new DatabaseSync(':memory:', { enableDoubleQuotedStringLiterals: true, enableForeignKeyConstraints: true });
 sql.exec(readFileSync(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
@@ -334,6 +335,66 @@ assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-BAD-JSON'").g
 insertRecycleFixture('REC-UNKNOWN-MODULE','unknown',{fixture:true},0);
 await call('/recycle-bin/restore/REC-UNKNOWN-MODULE','POST',undefined,409);
 assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-UNKNOWN-MODULE'").get().id,'REC-UNKNOWN-MODULE');
+
+// AI actions must not bypass the official financial transaction engine.
+const salesCountBeforeAi = sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n;
+const blockedAiSale = await executeAiAction(DB, {}, {
+  type:'ADD_SALE',
+  data:{commodity_id:3,party_id:9802,bags:1,weightMon:1,rate:100,totalAmount:100},
+});
+assert.equal(blockedAiSale.success,false);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n,salesCountBeforeAi);
+const blockedAiExpense = await executeAiAction(DB, {}, {type:'ADD_EXPENSE',data:{amount:100,paid_to:'AI test'}});
+assert.equal(blockedAiExpense.success,false);
+const balanceBeforeAiEdit = sql.prepare('SELECT current_balance FROM parties WHERE id=9801').get().current_balance;
+const blockedFinancialEdit = await executeAiAction(DB, {}, {
+  type:'UNIVERSAL_DB_MUTATION',table:'parties',filter:{id:9801},data:{current_balance:999999},
+});
+assert.equal(blockedFinancialEdit.success,false);
+assert.equal(sql.prepare('SELECT current_balance FROM parties WHERE id=9801').get().current_balance,balanceBeforeAiEdit);
+
+sql.prepare("INSERT INTO notes (id,title,content,category,is_pinned,is_deleted,deleted_at) VALUES (9806,'Before title','Original note','Test',0,0,NULL)").run();
+const safeNoteEdit = await executeAiAction(DB, {}, {
+  type:'UNIVERSAL_DB_MUTATION',table:'notes',filter:{id:9806},data:{title:'After title'},
+});
+assert.equal(safeNoteEdit.success,true);
+const noteEditRecycle = sql.prepare("SELECT id FROM recycle_bin WHERE module_type='note_edit' AND original_id='9806' ORDER BY rowid DESC LIMIT 1").get();
+assert.ok(noteEditRecycle);
+await call('/recycle-bin/restore/'+noteEditRecycle.id,'POST');
+assert.equal(sql.prepare('SELECT title FROM notes WHERE id=9806').get().title,'Before title');
+
+const safeNoteDelete = await executeAiAction(DB, {}, {type:'DELETE_RECORD',table:'notes',filter:{id:9806}});
+assert.equal(safeNoteDelete.success,true);
+assert.equal(sql.prepare('SELECT is_deleted FROM notes WHERE id=9806').get().is_deleted,1);
+const noteDeleteRecycle = sql.prepare("SELECT id FROM recycle_bin WHERE module_type='note' AND original_id='9806' ORDER BY rowid DESC LIMIT 1").get();
+await call('/recycle-bin/restore/'+noteDeleteRecycle.id,'POST');
+assert.equal(sql.prepare('SELECT is_deleted FROM notes WHERE id=9806').get().is_deleted,0);
+
+const unsafeCss = await executeAiAction(DB, {}, {
+  type:'DYNAMIC_OVERRIDE',data:{overrideType:'HTML',targetKey:'test-override',content:'<script>alert(1)</script>'},
+});
+assert.equal(unsafeCss.success,false);
+const safeCss = await executeAiAction(DB, {}, {
+  type:'DYNAMIC_OVERRIDE',data:{overrideType:'CSS_THEME',targetKey:'test-override',content:':root { --brand-color: #123456; }'},
+});
+assert.equal(safeCss.success,true);
+const changedCss = await executeAiAction(DB, {}, {
+  type:'DYNAMIC_OVERRIDE',data:{overrideType:'CSS_THEME',targetKey:'test-override',content:':root { --brand-color: #abcdef; }'},
+});
+assert.equal(changedCss.success,true);
+const overrideRecycle = sql.prepare("SELECT id FROM recycle_bin WHERE module_type='AI_OVERRIDE_EDIT' AND original_id LIKE 'ovr_%' ORDER BY rowid DESC LIMIT 1").get();
+assert.ok(overrideRecycle);
+await call('/recycle-bin/restore/'+overrideRecycle.id,'POST');
+assert.equal(sql.prepare("SELECT content FROM AiDynamicOverride WHERE targetKey='test-override'").get().content,':root { --brand-color: #123456; }');
+
+const failingSnapshotDb = {
+  prepare() {
+    return { bind() { return this; }, async run() { throw new Error('Synthetic recycle snapshot write failure'); } };
+  },
+};
+await assert.rejects(() => createRecycleSnapshot(failingSnapshotDb, {
+  module_type:'note',module_label:'Test',original_id:'1',title:'Test',payload:{id:1},
+}), /Synthetic recycle snapshot write failure/);
 
 const brokenWorker = (await import('../cloudflare-worker/src/index.js?broken-db-fixture')).default;
 const brokenDB = { prepare() { throw new Error('Synthetic D1 unavailable'); } };
