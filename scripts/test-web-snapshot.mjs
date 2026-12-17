@@ -6,9 +6,13 @@ import { generateRoyalExcelBuffer } from '../cloudflare-worker/src/royalExcelBac
 
 const sql = new DatabaseSync(':memory:', { enableDoubleQuotedStringLiterals: true, enableForeignKeyConstraints: true });
 sql.exec(readFileSync(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
+let d1InitializationProbeCount = 0;
 const DB = {
   exec: async (statement) => sql.exec(statement),
   prepare(statement) {
+    if (statement.includes("SELECT name FROM sqlite_master WHERE type='table' AND name='parties'")) {
+      d1InitializationProbeCount += 1;
+    }
     function wrap(values) {
       return {
         bind: (...args) => wrap(args),
@@ -50,7 +54,8 @@ async function call(path, method = 'GET', payload, expected = 200, pin = mockPin
   return data;
 }
 
-await call('/health');
+await Promise.all([call('/health'), call('/health')]);
+assert.equal(d1InitializationProbeCount, 1, 'Concurrent first requests must share one D1 initialization');
 sql.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_pin',?),('gemini_api_key','synthetic-test-fixture'),('telegram_bot_token','synthetic-bot-fixture'),('telegram_chat_id','synthetic-chat-fixture'),('sms_api_key','synthetic-sms-fixture'),('sms_custom_url','https://sms.example.test/send?token=synthetic'),('dashboard_adjustments','[]')").run(mockPin);
 sql.prepare("INSERT OR REPLACE INTO app_settings (key,value) VALUES ('telegram_bot_token','synthetic-app-bot-fixture'),('gemini_api_key','synthetic-app-gemini-fixture'),('org_name','মাহা এন্টারপ্রাইজ')").run();
 await call('/system/settings', 'GET', undefined, 401, '');
@@ -152,4 +157,15 @@ const finalDaily=await call('/cashbook?date='+today);
 assert.equal(finalDaily.total_outflow,45);
 assert.equal(finalDaily.bank_expense,30);
 assert.equal(finalDaily.entries.filter(x=>x.reference_no==='EXPENSE_LEDGER').length,2);
+const brokenWorker = (await import('../cloudflare-worker/src/index.js?broken-db-fixture')).default;
+const brokenDB = { prepare() { throw new Error('Synthetic D1 unavailable'); } };
+for (const path of ['/api/health', '/api/commodities']) {
+  const response = await brokenWorker.fetch(
+    new Request('https://local-test.invalid' + path),
+    { DB: brokenDB, ENVIRONMENT: 'production' },
+    {}
+  );
+  assert.equal(response.status, 503, `Production must fail closed when D1 is unavailable: ${path}`);
+}
+
 console.log('PASS: protected snapshot export, duplicate/malformed import rejection, correct journals, GADDI reports, restore rollback, missing-row recovery, and replay without duplication.');
