@@ -61,6 +61,40 @@ let db: AppDatabase | null = null;
 let driveBackupService: DriveBackupService | null = null;
 let driveScheduler: DriveScheduler | null = null;
 
+let pinFailureWindowStartedAt = Date.now();
+let pinFailureCount = 0;
+let pinBlockedUntil = 0;
+
+function normalizeDesktopPin(value: unknown): string {
+  return String(value ?? '').replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit))).trim();
+}
+
+function verifyDesktopPin(candidate: unknown, configuredPin: string): boolean {
+  const now = Date.now();
+  if (now < pinBlockedUntil) return false;
+  if (now - pinFailureWindowStartedAt >= 60_000) {
+    pinFailureWindowStartedAt = now;
+    pinFailureCount = 0;
+  }
+  const normalized = normalizeDesktopPin(candidate);
+  const valid = /^\\d{4}$/.test(normalized) && Boolean(configuredPin) && normalized === configuredPin;
+  if (valid) {
+    pinFailureCount = 0;
+    pinFailureWindowStartedAt = now;
+    pinBlockedUntil = 0;
+    return true;
+  }
+  pinFailureCount += 1;
+  if (pinFailureCount >= 5) pinBlockedUntil = now + 5 * 60_000;
+  return false;
+}
+
+function getConfiguredDesktopPin(): string {
+  if (!db) return '';
+  const settings = db.getSettings();
+  return normalizeDesktopPin(settings.app_security_pin || settings.app_pin || '');
+}
+
 function createWindow() {
   const icoCandidate = path.join(__dirname, '../assets/icon.ico');
   const pngCandidate = path.join(__dirname, '../assets/icon.png');
@@ -316,6 +350,36 @@ function initApp() {
   ipcMain.handle('reports:getDashboardStats', () => db!.getDashboardStats());
   ipcMain.handle('reports:getPnL', (_, startDate, endDate) => db!.getProfitAndLossReport(startDate, endDate));
   ipcMain.handle('reports:verifyStockIntegrity', (_, commId) => db!.verifyStockIntegrity(commId));
+
+  // Desktop PIN setup and verification. No shared/default PIN is used on first run.
+  ipcMain.handle('auth:getPinStatus', () => ({
+    isConfigured: /^\\d{4}$/.test(getConfiguredDesktopPin()),
+  }));
+  ipcMain.handle('auth:setupPin', (_, candidate: string) => {
+    if (!db) return { success: false, message: 'ডাটাবেজ প্রস্তুত নয়।' };
+    if (getConfiguredDesktopPin()) return { success: false, message: 'PIN ইতিমধ্যে সেট করা আছে।' };
+    const pin = normalizeDesktopPin(candidate);
+    if (!/^\\d{4}$/.test(pin)) return { success: false, message: 'PIN অবশ্যই ৪ সংখ্যার হতে হবে।' };
+    db.updateSetting('app_pin', pin);
+    db.updateSetting('app_security_pin', pin);
+    pinFailureCount = 0;
+    pinBlockedUntil = 0;
+    return { success: true, message: 'নতুন PIN সফলভাবে সেট হয়েছে।' };
+  });
+  ipcMain.handle('auth:verifyPin', (_, candidate: string) => {
+    return verifyDesktopPin(candidate, getConfiguredDesktopPin());
+  });
+  ipcMain.handle('auth:changePin', (_, currentCandidate: string, newCandidate: string) => {
+    if (!db) return { success: false, message: 'ডাটাবেজ প্রস্তুত নয়।' };
+    const newPin = normalizeDesktopPin(newCandidate);
+    if (!/^\\d{4}$/.test(newPin)) return { success: false, message: 'নতুন PIN অবশ্যই ৪ সংখ্যার হতে হবে।' };
+    if (!verifyDesktopPin(currentCandidate, getConfiguredDesktopPin())) {
+      return { success: false, message: Date.now() < pinBlockedUntil ? 'অনেকবার ভুল PIN দেওয়া হয়েছে। ৫ মিনিট পরে আবার চেষ্টা করুন।' : 'বর্তমান PIN সঠিক নয়।' };
+    }
+    db.updateSetting('app_pin', newPin);
+    db.updateSetting('app_security_pin', newPin);
+    return { success: true, message: 'PIN সফলভাবে পরিবর্তন হয়েছে।' };
+  });
 
   // System & Backup
   ipcMain.handle('system:backup', (_, destDir) => db!.createBackup(destDir));
