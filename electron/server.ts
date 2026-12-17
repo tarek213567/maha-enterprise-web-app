@@ -152,7 +152,7 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
         return sendJson(res, 401, { success: false, error: 'URL query string PIN authentication is not supported.' });
       }
 
-      const configuredPin = normalizeLocalPin(db.getSetting('app_security_pin') || db.getSetting('app_pin') || '');
+      const configuredPin = normalizeLocalPin(db.getSetting('app_pin') || db.getSetting('app_security_pin') || '');
       const providedPin = normalizeLocalPin(
         (req.headers['x-app-pin'] as string) ||
         String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
