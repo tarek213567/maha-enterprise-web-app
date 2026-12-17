@@ -8,8 +8,21 @@
  */
 
 async function verifyAuthAndParity() {
-  const baseUrl = process.env.APP_BASE_URL || 'https://maha.nexobd.pro';
-  const pin = process.env.APP_PIN || '5555';
+  const configuredBaseUrl = process.env.APP_BASE_URL;
+  const pin = process.env.APP_PIN;
+  if (!configuredBaseUrl || !pin) {
+    throw new Error('Set APP_BASE_URL and APP_PIN explicitly; no production URL or PIN defaults are used.');
+  }
+
+  const parsedBaseUrl = new URL(configuredBaseUrl);
+  if (!['http:', 'https:'].includes(parsedBaseUrl.protocol)) {
+    throw new Error('APP_BASE_URL must use HTTP or HTTPS.');
+  }
+  const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(parsedBaseUrl.hostname);
+  if (!isLoopback && process.env.APP_ALLOW_REMOTE_AUDIT !== '1') {
+    throw new Error('Remote audit is disabled by default. Set APP_ALLOW_REMOTE_AUDIT=1 only when you explicitly intend to test a remote app.');
+  }
+  const baseUrl = parsedBaseUrl.origin;
 
   console.log('============================================================');
   console.log(`🔒 OWASP AUTH & PARITY AUDIT: ${baseUrl}`);
@@ -31,7 +44,7 @@ async function verifyAuthAndParity() {
   try {
     // 1. Query-string ?pin= auth attempt (MUST BE REJECTED 401)
     console.log('--- 1. Testing OWASP Query-String PIN Rejection ---');
-    const queryRes = await fetch(`${baseUrl}/api/ai/verify-parity?pin=${pin}`);
+    const queryRes = await fetch(`${baseUrl}/api/ai/verify-parity?pin=0000`);
     assert(
       queryRes.status === 401,
       `GET /api/ai/verify-parity?pin=... strictly returns HTTP 401 (got ${queryRes.status})`
