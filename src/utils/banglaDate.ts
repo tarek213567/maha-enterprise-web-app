@@ -40,6 +40,21 @@ const BANGLA_MONTHS = [
   'চৈত্র',
 ];
 
+/**
+ * Returns the current business date in Bangladesh Standard Time (Asia/Dhaka).
+ * Use this for transaction/report date defaults; ISO UTC dates can be one day behind before 06:00 Bangladesh time.
+ */
+export function getBstDateString(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }

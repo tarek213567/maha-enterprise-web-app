@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Commodity, Party, Sale } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { PrintableInvoice } from '../invoices/PrintableInvoice';
 import { toBnDigits, formatBanglaCurrency, formatDate, parseSmartNumber, toBengaliDigits, toEnglishDigits, formatTaka, formatTakaBn } from '../../utils/bengaliNumbers';
 import { totalKgToMonKg } from '../../utils/weightConverter';
@@ -91,7 +92,7 @@ export const SalesView: React.FC<{ initialMode?: string }> = () => {
   const [cashPaid, setCashPaid] = useState<number>(0);
   const [cashPaidTouched, setCashPaidTouched] = useState(false);
   const [notes, setNotes] = useState('');
-  const [saleDate, setSaleDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [saleDate, setSaleDate] = useState<string>(getBstDateString());
   const [submitting, setSubmitting] = useState(false);
   const [sendSms, setSendSms] = useState<boolean>(true);
 
@@ -495,7 +496,7 @@ export const SalesView: React.FC<{ initialMode?: string }> = () => {
   // Today & Past Sales
   const isToday = (dateVal: string) => {
     if (!dateVal) return false;
-    const nowStr = new Date().toISOString().split('T')[0];
+    const nowStr = getBstDateString();
     return dateVal.startsWith(nowStr);
   };
 

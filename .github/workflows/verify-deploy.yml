@@ -23,10 +23,24 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts
+      - name: Summarize dependency security audit
+        run: |
+          npm audit --json > npm-audit.json || true
+          node scripts/summarize-npm-audit.mjs npm-audit.json
       - name: Run accounting audit
         run: npm run test:audit
+      - name: Run Worker authorization audit
+        run: npm run test:security
+      - name: Run production reliability checks
+        run: npm run test:reliability
+      - name: Run Bangladesh date boundary checks
+        run: npm run test:date
+      - name: Check quick expense entry and cashbook posting
+        run: node scripts/test-quick-expense-entry.mjs
       - name: Build application
         run: npm run build
+      - name: Validate Cloudflare Worker bundle
+        run: npx --yes wrangler@4.174.0 deploy --dry-run
 
   deploy:
     name: Deploy Cloudflare Worker and web assets
@@ -45,6 +59,13 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build web assets
         run: npm run build:vite
+      - name: Validate Cloudflare deployment credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing GitHub Actions secret CLOUDFLARE_API_TOKEN"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing GitHub Actions secret CLOUDFLARE_ACCOUNT_ID"; exit 1; }
       - name: Deploy to Cloudflare
         uses: cloudflare/wrangler-action@v3
         with:

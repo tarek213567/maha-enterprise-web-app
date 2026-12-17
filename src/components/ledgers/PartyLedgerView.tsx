@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { Party, LedgerEntry } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { CustomerStatementSheet, type EditableStatementRow } from './CustomerStatementSheet';
 import './customerStatementSheet.css';
 import { toBnDigits, formatBanglaCurrency, formatDate, parseSmartNumber, toBengaliDigits, toEnglishDigits, formatTaka, formatTakaBn } from '../../utils/bengaliNumbers';
@@ -44,13 +45,13 @@ export const PartyLedgerView: React.FC = () => {
   const [payCustomer, setPayCustomer] = useState<Party | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<string>('0');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'BANK'>('CASH');
-  const [paymentDate, setPaymentDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState<string>(getBstDateString());
   const [paymentNotes, setPaymentNotes] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
   // 2. Add Previous Due Modal (+ [আগের বকেয়া তুলুন])
   const [prevDueCustomer, setPreviousDueCustomer] = useState<Party | null>(null);
-  const [prevDueDate, setPrevDueDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [prevDueDate, setPrevDueDate] = useState<string>(getBstDateString());
   const [prevDueDescription, setPrevDueDescription] = useState<string>('শস্য ক্রয় বাকি');
   const [prevDueAmount, setPrevDueAmount] = useState<string>('');
   const [prevDueSubmitting, setPrevDueSubmitting] = useState(false);
@@ -807,7 +808,7 @@ export const PartyLedgerView: React.FC = () => {
                             setPayCustomer(d);
                             setPaymentAmount(String(d.current_balance > 0 ? d.current_balance : 0));
                             setPaymentMethod('CASH');
-                            setPaymentDate(new Date().toISOString().split('T')[0]);
+                            setPaymentDate(getBstDateString());
                           }}
                           className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg shadow-xs transition-all text-xs flex items-center gap-1 cursor-pointer active:scale-95"
                           title="টাকা জমা নিন"
@@ -821,7 +822,7 @@ export const PartyLedgerView: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setPreviousDueCustomer(d);
-                            setPrevDueDate(new Date().toISOString().split('T')[0]);
+                            setPrevDueDate(getBstDateString());
                             setPrevDueDescription('শস্য ক্রয় বাকি');
                             setPrevDueAmount('');
                           }}

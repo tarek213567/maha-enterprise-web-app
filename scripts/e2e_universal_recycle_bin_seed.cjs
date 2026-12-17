@@ -10,8 +10,25 @@
 
 const https = require('https');
 
-const BASE_URL = 'https://maha-enterprise.tarek213567.workers.dev';
-const PIN = '5555';
+// This script creates and deletes records through the live API. Never target production by default.
+const BASE_URL = process.env.E2E_BASE_URL || '';
+const PIN = process.env.E2E_PIN || '';
+const ALLOW_MUTATIONS = process.env.E2E_ALLOW_MUTATIONS === 'true';
+const ALLOW_PRODUCTION = process.env.E2E_ALLOW_PRODUCTION_MUTATIONS === 'true';
+
+if (!BASE_URL || !PIN) {
+  throw new Error('Set E2E_BASE_URL and E2E_PIN explicitly before running this mutating test.');
+}
+if (!ALLOW_MUTATIONS) {
+  throw new Error('Set E2E_ALLOW_MUTATIONS=true to confirm that this test creates and deletes test records.');
+}
+const target = new URL(BASE_URL);
+if (!['https:', 'http:'].includes(target.protocol)) {
+  throw new Error('E2E_BASE_URL must use HTTP or HTTPS.');
+}
+if (target.hostname.endsWith('.workers.dev') && !ALLOW_PRODUCTION) {
+  throw new Error('Production Worker target blocked. Set E2E_ALLOW_PRODUCTION_MUTATIONS=true only when intentionally testing production.');
+}
 
 function request(method, path, data = null) {
   return new Promise((resolve, reject) => {

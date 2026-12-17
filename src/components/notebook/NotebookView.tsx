@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Note } from '../../types';
 import { dbService } from '../../services/api';
+import { getBstDateString } from '../../utils/banglaDate';
 import { toBnDigits, formatDate } from '../../utils/bengaliNumbers';
 
 const CATEGORIES = [
@@ -245,7 +246,7 @@ export const NotebookView: React.FC = () => {
     try {
       const d = new Date(dateStr);
       if (isNaN(d.getTime())) return dateStr;
-      const formattedDate = formatDate(d.toISOString().split('T')[0]);
+      const formattedDate = formatDate(getBstDateString(d));
       const hours = d.getHours();
       const minutes = d.getMinutes().toString().padStart(2, '0');
       const ampm = hours >= 12 ? 'PM' : 'AM';

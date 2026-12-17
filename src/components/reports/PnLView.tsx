@@ -30,6 +30,7 @@ import {
 import * as XLSX from 'xlsx';
 import { dbService } from '../../services/api';
 import { formatBanglaCurrency, formatDate, toBnDigits } from '../../utils/bengaliNumbers';
+import { getBstDateString } from '../../utils/banglaDate';
 import { totalKgToMonKg } from '../../utils/weightConverter';
 import { useTheme } from '../../context/ThemeContext';
 import { useSector } from '../../context/SectorContext';
@@ -42,10 +43,9 @@ export const PnLView: React.FC = () => {
   const isBn = digitMode === 'BN';
   const { activeSector, getSectorLabel, isJute } = useSector();
 
-  const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const todayStr = getBstDateString();
   const currentMonthStr = todayStr.substring(0, 7); // 'YYYY-MM'
-  const currentYearNum = now.getFullYear();
+  const currentYearNum = Number(todayStr.substring(0, 4));
 
   const { contact, proprietor } = useBusinessIdentity();
   // Active Tab
@@ -65,6 +65,7 @@ export const PnLView: React.FC = () => {
   const [commodities, setCommodities] = useState<Commodity[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   // Month date range helper
   const { monthStart, monthEnd } = useMemo(() => {
@@ -89,13 +90,14 @@ export const PnLView: React.FC = () => {
     try {
       if (isManual) setIsRefreshing(true);
       setLoading(true);
+      setLoadError('');
 
       const [statsData, pnlData, salesData, purData, expData, commData] = await Promise.all([
         dbService.reports.getDashboardStats(activeSector),
         dbService.reports.getPnL(monthStart, monthEnd, activeSector),
         dbService.sales.getAll(1000, activeSector),
         dbService.purchases.getAll(1000, activeSector),
-        dbService.expenses.getAll(undefined, activeSector).catch(() => []),
+        dbService.expenses.getAll(undefined, activeSector),
         dbService.commodities.getAll(activeSector),
       ]);
 
@@ -106,7 +108,14 @@ export const PnLView: React.FC = () => {
       setExpenses(expData);
       setCommodities(commData);
     } catch (e) {
-      console.error('[Reports] Error loading data:', e);
+      console.error('[Reports] Error loading complete report data:', e);
+      setStats(null);
+      setPnlReport(null);
+      setSales([]);
+      setPurchases([]);
+      setExpenses([]);
+      setCommodities([]);
+      setLoadError('রিপোর্টের সব হিসাব লোড করা যায়নি। অসম্পূর্ণ তথ্যের ভিত্তিতে লাভ-ক্ষতি দেখানো হচ্ছে না। অনুগ্রহ করে আবার চেষ্টা করুন।');
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -156,10 +165,11 @@ export const PnLView: React.FC = () => {
   ];
 
   const currentDateText = useMemo(() => {
-    const t = new Date();
-    return `${daysBn[t.getDay()]}, ${isBn ? toBnDigits(t.getDate()) : t.getDate()} ${
-      monthsBn[t.getMonth()]
-    } ${isBn ? toBnDigits(t.getFullYear()) : t.getFullYear()}`;
+    const [year, month, day] = getBstDateString().split('-').map(Number);
+    const dayIndex = new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay();
+    return `${daysBn[dayIndex]}, ${isBn ? toBnDigits(day) : day} ${
+      monthsBn[month - 1]
+    } ${isBn ? toBnDigits(year) : year}`;
   }, [isBn]);
 
   // -------------------------------------------------------------
@@ -664,6 +674,14 @@ export const PnLView: React.FC = () => {
 
   return (
     <div className="p-1 md:p-3 space-y-4 max-w-[1600px] mx-auto w-full transition-colors">
+      {loadError && (
+        <div role="alert" className="print:hidden rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button type="button" className="rounded-lg border border-current/30 px-3 py-1.5 font-bold" onClick={() => void loadAllReports(true)}>
+            আবার চেষ্টা করুন
+          </button>
+        </div>
+      )}
       {/* 1. Module Header Bar with Action Buttons */}
       <div className="bg-[var(--surface)] rounded-2xl shadow-sm border border-[var(--border-color)] p-4 md:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden transition-colors">
         <div className="flex items-center gap-3">

@@ -62,6 +62,9 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
 }
 
 // Fallback in-memory state for Vite dev server browser preview
+const isDevelopmentMockMode = (): boolean =>
+  import.meta.env.DEV && typeof window !== 'undefined' && !window.api;
+
 let mockCommodities: Commodity[] = [
   { id: 1, name_bn: 'সরিষা (মাঘি/টোরি)', name_en: 'Mustard', default_bag_weight_kg: 80, current_stock_kg: 4000, current_stock_bags: 50, current_wac_per_kg: 72.5, current_wac_per_mon: 2900, is_active: 1, created_at: '', updated_at: '' },
   { id: 2, name_bn: 'ভুট্টা (হলুদ দানাদার)', name_en: 'Corn', default_bag_weight_kg: 75, current_stock_kg: 6000, current_stock_bags: 80, current_wac_per_kg: 27.5, current_wac_per_mon: 1100, is_active: 1, created_at: '', updated_at: '' },
@@ -81,7 +84,8 @@ export const dbService = {
       try {
         const query = sector && sector !== 'all' ? `?sector=${sector}` : '';
         return await apiFetch<Commodity[]>(`/api/commodities${query}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         if (sector && sector !== 'all') {
           return mockCommodities.filter(c => c.sector === sector);
         }
@@ -92,7 +96,8 @@ export const dbService = {
       if (window.api) return window.api.commodities.create(data);
       try {
         return await apiFetch<Commodity>('/api/commodities', { method: 'POST', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const newCom: Commodity = {
           id: mockCommodities.length + 1,
           ...data,
@@ -112,7 +117,8 @@ export const dbService = {
       if (window.api) return window.api.commodities.update(id, data);
       try {
         return await apiFetch<Commodity>(`/api/commodities/${id}`, { method: 'PUT', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const idx = mockCommodities.findIndex(c => c.id === id);
         if (idx !== -1) mockCommodities[idx] = { ...mockCommodities[idx], ...data };
         return mockCommodities[idx];
@@ -122,7 +128,8 @@ export const dbService = {
       if (window.api?.commodities?.delete) return window.api.commodities.delete(id, force);
       try {
         return await apiFetch<{ success: boolean; message?: string }>(`/api/commodities/${id}?force=${force}`, { method: 'DELETE' });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const idx = mockCommodities.findIndex(c => c.id === id);
         if (idx !== -1) {
           mockCommodities.splice(idx, 1);
@@ -142,7 +149,8 @@ export const dbService = {
         if (sector && sector !== 'all') params.set('sector', sector);
         const q = params.toString() ? `?${params.toString()}` : '';
         return await apiFetch<Party[]>(`/api/parties${q}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         let list = [...mockParties];
         if (type) list = list.filter(p => p.party_type === type || p.party_type === 'BOTH');
         if (sector && sector !== 'all') list = list.filter(p => !p.sector || p.sector === sector);
@@ -153,7 +161,8 @@ export const dbService = {
       if (window.api) return window.api.parties.getById(id);
       try {
         return await apiFetch<Party>(`/api/parties/${id}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return mockParties.find(p => p.id === id);
       }
     },
@@ -161,7 +170,8 @@ export const dbService = {
       if (window.api) return window.api.parties.create(data);
       try {
         return await apiFetch<Party>('/api/parties', { method: 'POST', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const newP: Party = {
           id: mockParties.length + 1,
           ...data,
@@ -178,7 +188,8 @@ export const dbService = {
       if (window.api) return window.api.parties.update(id, data);
       try {
         return await apiFetch<Party>(`/api/parties/${id}`, { method: 'PUT', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const idx = mockParties.findIndex(p => p.id === id);
         if (idx !== -1) mockParties[idx] = { ...mockParties[idx], ...data };
         return mockParties[idx];
@@ -188,7 +199,8 @@ export const dbService = {
       if (window.api?.parties?.delete) return window.api.parties.delete(id);
       try {
         return await apiFetch<{ success: boolean; message: string }>(`/api/parties/${id}`, { method: 'DELETE' });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { success: true, message: 'পার্টি সফলভাবে মুছে ফেলা হয়েছে (মক)' };
       }
     },
@@ -214,7 +226,8 @@ export const dbService = {
       if (window.api?.parties?.adjustDue) return window.api.parties.adjustDue(data);
       try {
         return await apiFetch<{ success: boolean; newBalance: number }>('/api/parties/adjust-due', { method: 'POST', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { success: true, newBalance: 0 };
       }
     },
@@ -231,7 +244,8 @@ export const dbService = {
       if (window.api?.parties?.getDetailedStatement) return window.api.parties.getDetailedStatement(id);
       try {
         return await apiFetch<any>(`/api/parties/${id}/statement`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return null;
       }
     },
@@ -239,7 +253,8 @@ export const dbService = {
       if (window.api?.parties?.deleteVoucher) return window.api.parties.deleteVoucher(id);
       try {
         return await apiFetch<{ success: boolean; message: string }>(`/api/ledgers/voucher/${id}`, { method: 'DELETE' });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { success: true, message: 'সফলভাবে মুছে ফেলা হয়েছে' };
       }
     },
@@ -313,7 +328,8 @@ export const dbService = {
         if (sector && sector !== 'all') params.set('sector', sector);
         const q = params.toString() ? `?${params.toString()}` : '';
         return await apiFetch<Purchase[]>(`/api/purchases${q}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return [];
       }
     },
@@ -340,7 +356,8 @@ export const dbService = {
         if (sector && sector !== 'all') params.set('sector', sector);
         const q = params.toString() ? `?${params.toString()}` : '';
         return await apiFetch<Sale[]>(`/api/sales${q}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return [];
       }
     },
@@ -367,7 +384,8 @@ export const dbService = {
       if (window.api) return window.api.stockAdjustments.getAll(limit);
       try {
         return await apiFetch<StockAdjustment[]>('/api/stock-adjustments' + (limit ? `?limit=${limit}` : ''));
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return [];
       }
     },
@@ -386,7 +404,8 @@ export const dbService = {
       if (window.api) return window.api.ledgers.getByParty(partyId);
       try {
         return await apiFetch<LedgerEntry[]>(`/api/ledgers/${partyId}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return [];
       }
     },
@@ -425,7 +444,8 @@ export const dbService = {
       try {
         const query = sector && sector !== 'all' ? `?date=${date}&sector=${sector}` : `?date=${date}`;
         return await apiFetch<any>(`/api/cashbook${query}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { opening_balance: 0, entries: [], total_inflow: 0, total_outflow: 0, closing_balance: 0 };
       }
     },
@@ -495,7 +515,8 @@ export const dbService = {
         if (category) params.set('category', category);
         if (search) params.set('search', search);
         return await apiFetch<Note[]>(`/api/notes?${params.toString()}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         let list = [...mockNotes];
         if (category && category !== 'ALL' && category !== 'সবগুলো নোট') {
           if (category === 'PINNED' || category === 'পিনকৃত নোট' || category === 'পিনকৃত') {
@@ -518,7 +539,8 @@ export const dbService = {
       try {
         const notes = await apiFetch<Note[]>('/api/notes');
         return notes.find((n) => n.id === id);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return mockNotes.find((n) => n.id === id);
       }
     },
@@ -526,7 +548,8 @@ export const dbService = {
       if (window.api?.notes?.create) return window.api.notes.create(data);
       try {
         return await apiFetch<Note>('/api/notes', { method: 'POST', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const newNote: Note = {
           id: Date.now(),
           title: data.title,
@@ -544,7 +567,8 @@ export const dbService = {
       if (window.api?.notes?.update) return window.api.notes.update(id, data);
       try {
         return await apiFetch<Note>(`/api/notes/${id}`, { method: 'PUT', body: JSON.stringify(data) });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const idx = mockNotes.findIndex((n) => n.id === id);
         if (idx !== -1) {
           mockNotes[idx] = { ...mockNotes[idx], ...data, updated_at: new Date().toISOString() };
@@ -560,7 +584,8 @@ export const dbService = {
         const newPinned = note.is_pinned === 1 ? 0 : 1;
         await apiFetch<Note>(`/api/notes/${id}`, { method: 'PUT', body: JSON.stringify({ is_pinned: newPinned }) });
         return { success: true, is_pinned: newPinned };
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         const note = mockNotes.find((n) => n.id === id);
         if (note) {
           note.is_pinned = note.is_pinned === 1 ? 0 : 1;
@@ -575,7 +600,8 @@ export const dbService = {
       try {
         await apiFetch<{ success: boolean }>(`/api/notes/${id}`, { method: 'DELETE' });
         return { success: true, message: 'নোটটি সফলভাবে মুছে ফেলা হয়েছে' };
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         mockNotes = mockNotes.filter((n) => n.id !== id);
         return { success: true, message: 'নোটটি সফলভাবে মুছে ফেলা হয়েছে' };
       }
@@ -587,7 +613,8 @@ export const dbService = {
       if ((window.api as any)?.recycleBin?.getAll) return (window.api as any).recycleBin.getAll(module);
       try {
         return await apiFetch<RecycleBinItem[]>(`/api/recycle-bin${module && module !== 'ALL' ? `?module=${encodeURIComponent(module)}` : ''}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return [];
       }
     },
@@ -596,7 +623,8 @@ export const dbService = {
       try {
         const res = await apiFetch<{ count: number }>('/api/recycle-bin/count');
         return res?.count || 0;
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return 0;
       }
     },
@@ -632,7 +660,8 @@ export const dbService = {
       try {
         const query = sector && sector !== 'all' ? `?sector=${sector}` : '';
         return await apiFetch<DashboardStats>(`/api/reports/stats${query}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return {
           today_purchases_amount: 0,
           today_purchases_mon: 0,
@@ -657,7 +686,8 @@ export const dbService = {
       try {
         const sectorQuery = sector && sector !== 'all' ? `&sector=${sector}` : '';
         return await apiFetch<any>(`/api/reports/pnl?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}${sectorQuery}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return {
           startDate,
           endDate,
@@ -673,7 +703,8 @@ export const dbService = {
       if (window.api) return window.api.reports.verifyStockIntegrity(commodityId);
       try {
         return await apiFetch<any>(`/api/reports/stock-integrity${commodityId ? `?commodityId=${commodityId}` : ''}`);
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { isAllValid: true, reports: [] };
       }
     },
@@ -740,7 +771,8 @@ export const dbService = {
       if (window.api) return window.api.system.checkIntegrity();
       try {
         return await apiFetch<any>('/api/system/integrity');
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { isOk: true, details: 'Cloud SQLite Active', schemaVersion: 3 };
       }
     },
@@ -749,7 +781,8 @@ export const dbService = {
       try {
         const res = await apiFetch<{ version: string }>('/api/system/version');
         return res.version || '1.5.0 PRO';
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return '1.5.0 PRO';
       }
     },
@@ -757,7 +790,8 @@ export const dbService = {
       if (window.api) return window.api.system.getSettings();
       try {
         return await apiFetch<Record<string, string>>('/api/system/settings');
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return {
           org_name: 'মাহা এন্টারপ্রাইজ',
           proprietor: '',
@@ -785,7 +819,8 @@ export const dbService = {
       if (window.api) return window.api.system.purgeTestDrafts();
       try {
         return await apiFetch<any>('/api/system/purge-drafts', { method: 'POST' });
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return { success: true, purged: {}, message: 'টেস্ট ড্রাফট মুছে ফেলা হয়েছে' };
       }
     },
@@ -794,7 +829,8 @@ export const dbService = {
       try {
         const res = await apiFetch<{ hasDrafts: boolean }>('/api/system/has-drafts');
         return !!res.hasDrafts;
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return false;
       }
     },
@@ -815,7 +851,8 @@ export const dbService = {
       if (window.api?.system?.getNetworkInfo) return window.api.system.getNetworkInfo();
       try {
         return await apiFetch<{ port: number; localIps: string[]; accessUrl: string; tunnelCommand: string; permanentDomain: string }>('/api/system/network-info');
-      } catch {
+      } catch (error) {
+        if (!isDevelopmentMockMode()) throw error;
         return {
           port: 3030,
           localIps: [],

@@ -4,6 +4,7 @@ import path from 'path';
 import url from 'url';
 import os from 'os';
 import { AppDatabase } from './db/database';
+import { getBstDateString } from './utils/date';
 
 export interface ServerInfo {
   port: number;
@@ -304,7 +305,7 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
         // --- CASHBOOK ---
         if (pathname === '/api/cashbook') {
           if (req.method === 'GET') {
-            const date = (parsedUrl.query.date as string) || new Date().toISOString().split('T')[0];
+            const date = (parsedUrl.query.date as string) || getBstDateString();
             const data = db.getDailyCashbook(date);
             return sendJson(res, 200, data);
           }
@@ -362,8 +363,8 @@ export function startLocalServer(db: AppDatabase, port: number = 3030): http.Ser
           return sendJson(res, 200, data);
         }
         if (pathname === '/api/reports/pnl' && req.method === 'GET') {
-          const start = (parsedUrl.query.startDate as string) || new Date().toISOString().split('T')[0];
-          const end = (parsedUrl.query.endDate as string) || new Date().toISOString().split('T')[0];
+          const start = (parsedUrl.query.startDate as string) || getBstDateString();
+          const end = (parsedUrl.query.endDate as string) || getBstDateString();
           const data = db.getProfitAndLossReport(start, end);
           return sendJson(res, 200, data);
         }

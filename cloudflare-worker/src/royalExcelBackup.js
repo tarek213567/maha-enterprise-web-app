@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { getBstDateString } from './verifiedLedger.js';
 
 // ============================================================================
 // BENGALI NUMERIC, DATE & TIME FORMATTERS
@@ -1104,7 +1105,7 @@ export async function sendExcelBackupToTelegram(env, triggerType = 'AUTO_SCHEDUL
   }
 
   const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-  let fileName = `Maha_Enterprise_Backup_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  let fileName = `Maha_Enterprise_Backup_${getBstDateString()}.xlsx`;
   let fileSizeFormatted = '0 KB';
 
   try {

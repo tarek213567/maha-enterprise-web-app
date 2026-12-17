@@ -34,83 +34,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [commodities, setCommodities] = useState<Commodity[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [creditorTotal, setCreditorTotal] = useState<number>(221000);
-  const [todayPurchaseAmount, setTodayPurchaseAmount] = useState<number>(500);
+  const [dashboardError, setDashboardError] = useState('');
 
   // Pagination for stock table
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 5;
 
   const fetchDashboardData = useCallback(async (isManual = false) => {
+    if (isManual) setIsRefreshing(true);
+    setLoading(true);
+    setDashboardError('');
     try {
-      if (isManual) setIsRefreshing(true);
-      const [st, comms, suppliers, purchases] = await Promise.all([
-        dbService.reports.getDashboardStats(activeSector).catch(() => null),
-        dbService.commodities.getAll(activeSector).catch(() => []),
-        dbService.parties.getAll('SUPPLIER', activeSector).catch(() => []),
-        dbService.purchases.getAll(100, activeSector).catch(() => []),
+      const [statsResult, commoditiesResult] = await Promise.allSettled([
+        dbService.reports.getDashboardStats(activeSector),
+        dbService.commodities.getAll(activeSector),
       ]);
-      if (st) setStats(st);
-      if (comms && comms.length > 0) {
-        setCommodities(comms);
+      const errors: string[] = [];
+
+      if (statsResult.status === 'fulfilled') {
+        setStats(statsResult.value);
       } else {
-        // Fallback default sample commodities matching image_18.png if DB empty
-        setCommodities([
-          {
-            id: 1,
-            name_bn: 'সরিষা (মাঘি/টোরি)',
-            name_en: 'Mustard',
-            sector: 'mustard',
-            current_stock_kg: 4820,
-            current_stock_bags: 60,
-            current_wac_per_mon: 2989.63,
-            current_wac_per_kg: 74.74,
-          } as unknown as Commodity,
-          {
-            id: 2,
-            name_bn: 'পাট (তোষা)',
-            name_en: 'Toshas Jute',
-            sector: 'jute',
-            current_stock_kg: 0,
-            current_stock_bags: 0,
-            current_wac_per_mon: 0,
-            current_wac_per_kg: 0,
-          } as unknown as Commodity,
-          {
-            id: 3,
-            name_bn: 'ভুট্টা',
-            name_en: 'Corn',
-            sector: 'maize',
-            current_stock_kg: 0,
-            current_stock_bags: 0,
-            current_wac_per_mon: 0,
-            current_wac_per_kg: 0,
-          } as unknown as Commodity,
-        ]);
+        console.error('[Dashboard] Financial data fetch failed:', statsResult.reason);
+        setStats(null);
+        errors.push('আর্থিক তথ্য');
       }
 
-      // Compute total creditor liability from verified stats or suppliers
-      if (st && st.total_payable !== undefined && st.total_payable !== null && Number(st.total_payable) > 0) {
-        setCreditorTotal(Number(st.total_payable));
-      } else if (suppliers && suppliers.length > 0) {
-        const totalPayable = suppliers.reduce((sum: number, s: any) => {
-          const bal = Number(s.current_balance || s.opening_balance || 0);
-          return bal < 0 ? sum + Math.abs(bal) : sum;
-        }, 0);
-        if (totalPayable > 0) setCreditorTotal(totalPayable);
+      if (commoditiesResult.status === 'fulfilled') {
+        setCommodities(commoditiesResult.value);
+      } else {
+        console.error('[Dashboard] Stock data fetch failed:', commoditiesResult.reason);
+        setCommodities([]);
+        errors.push('স্টক তথ্য');
       }
 
-      // Compute today purchases
-      if (purchases && purchases.length > 0) {
-        const todayStr = new Date().toISOString().split('T')[0];
-        const todayPurch = purchases.filter((p: any) => p.purchase_date && p.purchase_date.startsWith(todayStr));
-        if (todayPurch.length > 0) {
-          const pSum = todayPurch.reduce((sum: number, p: any) => sum + Number(p.total_landed_cost || p.gross_amount || 0), 0);
-          setTodayPurchaseAmount(pSum);
-        }
-      }
-    } catch (err: any) {
-      console.error('[Dashboard] Fetch error:', err);
+      setDashboardError(errors.length ? `${errors.join(' ও ')} লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।` : '');
+    } catch (err) {
+      console.error('[Dashboard] Unexpected fetch error:', err);
+      setStats(null);
+      setCommodities([]);
+      setDashboardError('ড্যাশবোর্ডের তথ্য লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -121,16 +83,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     fetchDashboardData();
   }, [fetchDashboardData]);
 
-  // Read KPI metrics with fallbacks matching image_18.png
-  const rawTotalSale = stats?.today_sales_amount ?? stats?.todaySales?.total_amount;
-  const rawCashSale = stats?.today_sales_cash ?? stats?.todaySales?.cash_amount;
-  const rawDueSale = stats?.today_sales_due ?? stats?.todaySales?.due_amount;
-  const rawExpense = stats?.today_operating_expense ?? stats?.todayOperatingExpense;
-
-  const todayTotalSale = rawTotalSale !== undefined && rawTotalSale > 0 ? rawTotalSale : 6250;
-  const todayCashSale = rawCashSale !== undefined && rawCashSale > 0 ? rawCashSale : 6250;
-  const todayDueSale = rawDueSale !== undefined && rawDueSale > 0 ? rawDueSale : 0;
-  const todayPurchase = todayPurchaseAmount || 500;
+  // Financial KPIs always come from the backend; unavailable data is shown as unavailable, never as demo values.
+  const todayTotalSale = stats ? Number(stats.today_sales_amount ?? stats.todaySales?.total_amount ?? 0) : null;
+  const todayCashSale = stats ? Number(stats.today_sales_cash ?? stats.todaySales?.cash_amount ?? 0) : null;
+  const todayDueSale = stats ? Number(stats.today_sales_due ?? stats.todaySales?.due_amount ?? 0) : null;
+  const todayPurchase = stats ? Number(stats.today_purchases_amount ?? 0) : null;
+  const creditorTotal = stats ? Number(stats.total_payable ?? 0) : null;
 
   // Commodity list pagination
   const totalCommodities = commodities.length;
@@ -150,11 +108,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ? 'শুভ সন্ধ্যা!'
       : 'শুভ রাত্রি!';
 
-  const topComm = commodities.find((c) => (c.current_stock_kg || 0) > 0) || commodities[0];
-  const { mon: topMon } = topComm ? totalKgToMonKg(topComm.current_stock_kg || 4800) : { mon: 120 };
+  const topComm = commodities.find((c) => Number(c.current_stock_kg || 0) > 0) || commodities[0];
+  const { mon: topMon } = topComm ? totalKgToMonKg(Number(topComm.current_stock_kg || 0)) : { mon: 0 };
+  const lowStockCount = commodities.filter((c) => Number(c.current_stock_kg || 0) < 1000).length;
 
   return (
     <div className="space-y-4 max-w-[1550px] mx-auto w-full font-sans select-none">
+      {dashboardError && (
+        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-950/20 px-4 py-3 text-sm text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-3">
+          <span>{dashboardError}</span>
+          <button type="button" className="rounded-lg border border-current/30 px-3 py-1.5 font-bold" onClick={() => void fetchDashboardData(true)}>
+            আবার চেষ্টা করুন
+          </button>
+        </div>
+      )}
       {/* ========================================================================= */}
       {/* 1. ROYAL 3D GOLD & EMERALD WHEAT HERO BANNER                               */}
       {/* ========================================================================= */}
@@ -205,7 +172,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
             </div>
             <p className="text-xs sm:text-[13px] text-[#E2C384] font-medium mt-1 leading-relaxed line-clamp-2">
-              {greeting} আজকের ব্যবসায় আজ পর্যন্ত {topComm ? topComm.name_bn : 'সরিষা'}-র স্টক রয়েছে ({toBnDigits(topMon)} মণ) । বাকি বিক্রয় ৳{formatTakaBn(todayDueSale, false)}{creditorTotal > 0 ? ` এবং মোট পাওনাদার দেনা ৳${formatTakaBn(creditorTotal, false)}` : ' এবং কোনো বকেয়া পাওনাদার দেনা নেই'}। ⚠️ ১টি চালানের স্টক কম আছে।
+              {stats
+                ? `${greeting} আজকের মোট বিক্রয় ৳${formatTakaBn(todayTotalSale ?? 0, false)} এবং বাকি বিক্রয় ৳${formatTakaBn(todayDueSale ?? 0, false)}। ${creditorTotal && creditorTotal > 0 ? `মোট পাওনাদার দেনা ৳${formatTakaBn(creditorTotal, false)}।` : 'পাওনাদার দেনা নেই।'}`
+                : `${greeting} আর্থিক তথ্য পাওয়া যাচ্ছে না।`}
+              {topComm ? ` ${topComm.name_bn}-এর মজুদ ${toBnDigits(topMon)} মণ।` : ' স্টকের তথ্য পাওয়া যায়নি।'}
+              {commodities.length > 0 ? ` ${toBnDigits(lowStockCount)}টি পণ্যের স্টক কম বা শেষ।` : ''}
             </p>
           </div>
         </div>
@@ -235,11 +206,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="min-w-0 flex-1">
               <span className="text-[11px] sm:text-xs font-semibold text-emerald-100 block truncate">আজকের মোট বিক্রয়</span>
               <div className="text-base sm:text-xl md:text-2xl font-black tracking-tight font-sans mt-0.5 whitespace-nowrap text-white">
-                {formatTakaBn(todayTotalSale, true)}
+                {todayTotalSale === null ? '—' : formatTakaBn(todayTotalSale, true)}
               </div>
-              <span className="text-[9px] sm:text-[11px] font-bold text-emerald-300 flex items-center gap-0.5 mt-0.5 whitespace-nowrap">
-                ▲ গতদিনের চেয়ে +১২.৫%
-              </span>
+
             </div>
           </div>
           {/* Right mini bar watermark */}
@@ -259,7 +228,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="min-w-0 flex-1">
               <span className="text-[11px] sm:text-xs font-semibold text-sky-100 block truncate">নগদ বিক্রয়</span>
               <div className="text-base sm:text-xl md:text-2xl font-black tracking-tight font-sans mt-0.5 whitespace-nowrap text-white">
-                {formatTakaBn(todayCashSale, true)}
+                {todayCashSale === null ? '—' : formatTakaBn(todayCashSale, true)}
               </div>
             </div>
           </div>
@@ -281,7 +250,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="min-w-0 flex-1">
               <span className="text-[11px] sm:text-xs font-semibold text-amber-100 block truncate">বাকি বিক্রয়</span>
               <div className="text-base sm:text-xl md:text-2xl font-black tracking-tight font-sans mt-0.5 whitespace-nowrap text-white">
-                {formatTakaBn(todayDueSale, true)}
+                {todayDueSale === null ? '—' : formatTakaBn(todayDueSale, true)}
               </div>
             </div>
           </div>
@@ -300,7 +269,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="min-w-0 flex-1">
               <span className="text-[11px] sm:text-xs font-semibold text-fuchsia-100 block truncate">আজকের ক্রয়</span>
               <div className="text-base sm:text-xl md:text-2xl font-black tracking-tight font-sans mt-0.5 whitespace-nowrap text-white">
-                {formatTakaBn(todayPurchase, true)}
+                {todayPurchase === null ? '—' : formatTakaBn(todayPurchase, true)}
               </div>
             </div>
           </div>
@@ -367,6 +336,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <tr>
                       <td colSpan={6} className="text-center py-10 text-[#A7C2B2] font-semibold">
                         স্টক তথ্য লোড হচ্ছে...
+                      </td>
+                    </tr>
+                  ) : displayedCommodities.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-10 text-[#A7C2B2] font-semibold">
+                        কোনো স্টক তথ্য পাওয়া যায়নি।
                       </td>
                     </tr>
                   ) : (
@@ -509,7 +484,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span>পাওনাদার ও মহাজন হিসাব</span>
             </div>
             <div className="flex items-center gap-1 text-[#8C650A] font-mono">
-              <span>{formatTakaBn(creditorTotal, true)}</span>
+              <span>{creditorTotal === null ? '—' : formatTakaBn(creditorTotal, true)}</span>
               <ChevronRight className="w-4 h-4 text-[#D4AF37]" />
             </div>
           </button>

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { dbService, apiFetch } from './api';
 import { Commodity, Party, Purchase, Sale, CashbookEntry, Expense, StockAdjustment, Note } from '../types';
+import { getBstDateString } from '../utils/banglaDate';
 
 // ============================================================================
 // BENGALI NUMERIC, DATE & TIME FORMATTERS
@@ -19,16 +20,24 @@ const BN_MONTHS = [
 const BN_DAYS = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
 
 export function getBnDateAndDay(d: Date = new Date()): string {
-  const dayName = BN_DAYS[d.getDay()];
-  const dateBn = toBnDigits(d.getDate());
-  const monthBn = BN_MONTHS[d.getMonth()];
-  const yearBn = toBnDigits(d.getFullYear());
+  const [year, month, day] = getBstDateString(d).split('-').map(Number);
+  const dayIndex = new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay();
+  const dayName = BN_DAYS[dayIndex];
+  const dateBn = toBnDigits(day);
+  const monthBn = BN_MONTHS[month - 1];
+  const yearBn = toBnDigits(year);
   return `${dateBn} ${monthBn} ${yearBn}, ${dayName}`;
 }
 
 export function getBnTime(d: Date = new Date()): string {
-  const hours = String(d.getHours()).padStart(2, '0');
-  const mins = String(d.getMinutes()).padStart(2, '0');
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Dhaka',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+  const hours = parts.find((part) => part.type === 'hour')?.value ?? '00';
+  const mins = parts.find((part) => part.type === 'minute')?.value ?? '00';
   return ` ${toBnDigits(hours)} : ${toBnDigits(mins)} `;
 }
 
@@ -284,7 +293,7 @@ export async function downloadStyledExcelBackup(snapshotData?: any): Promise<{
 
   // Fallback to client-side dbService calls if needed
   if (!data || !data.commodities) {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getBstDateString();
     const [commodities, parties, purchases, sales, cashbookData, expenses, adjustments, notes] = await Promise.all([
       dbService.commodities.getAll().catch(() => []),
       dbService.parties.getAll().catch(() => []),
@@ -342,7 +351,7 @@ export async function downloadStyledExcelBackup(snapshotData?: any): Promise<{
     else if (bal < 0) totalPayable += Math.abs(bal);
   });
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getBstDateString();
   let todaySalesAmount = 0;
   let totalSalesAmount = 0;
   let totalRealizedProfit = 0;
@@ -1330,7 +1339,7 @@ export async function downloadStyledExcelBackup(snapshotData?: any): Promise<{
   // AUTO-DOWNLOAD EXECUTION: Maha_Enterprise_Backup_YYYY-MM-DD.xlsx
   // ============================================================================
   const buffer = await wb.xlsx.writeBuffer();
-  const dateStr = now.toISOString().split('T')[0];
+  const dateStr = getBstDateString(now);
   const fileName = `Maha_Enterprise_Backup_${dateStr}.xlsx`;
 
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {

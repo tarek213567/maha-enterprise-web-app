@@ -1,3 +1,4 @@
+import { isPinAuthorized } from './security.js';
 import { createDatabaseSnapshot, recoverDatabaseSnapshot, SnapshotInputError, MAX_SNAPSHOT_BYTES } from './databaseSnapshot.js';
 import { initializeExpenseLedger, handleExpenseLedger } from './expenseLedger.js';
 import { prepareCustomers, saveCustomerImport } from './customerExcelImport.js';
@@ -129,46 +130,41 @@ async function getActivePin(db) {
   if (!db) {
     return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
   }
-  try {
-    // 1. Check settings table first
-    let row = await db.prepare("SELECT value FROM settings WHERE key = 'app_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
 
-    row = await db.prepare("SELECT value FROM settings WHERE key = 'app_security_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
+  // A D1 read failure must not silently fall back to an isolate-local PIN.
+  let row = await db.prepare("SELECT value FROM settings WHERE key = 'app_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
 
-    // 2. Check app_settings table
-    row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
+  row = await db.prepare("SELECT value FROM settings WHERE key = 'app_security_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
 
-    row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_security_pin'").first().catch(() => null);
-    if (row && row.value) return normalizePin(row.value);
-  } catch (err) {
-    console.error('Error fetching PIN from D1:', err);
-  }
-  return normalizePin(inMemoryStore.settings.app_pin || inMemoryStore.settings.app_security_pin || '') || null;
+  row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
+
+  row = await db.prepare("SELECT value FROM app_settings WHERE key = 'app_security_pin'").first();
+  if (row && row.value) return normalizePin(row.value);
+
+  return null;
 }
 
 async function updateActivePinInDB(db, newPin) {
   const norm = normalizePin(newPin);
+  if (!db) {
+    inMemoryStore.settings.app_pin = norm;
+    inMemoryStore.settings.app_security_pin = norm;
+    return true;
+  }
+
+  // Keep the duplicate compatibility keys in one atomic D1 batch.
+  await db.batch([
+    db.prepare("INSERT INTO settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+    db.prepare("INSERT INTO settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+    db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+    db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(norm),
+  ]);
   inMemoryStore.settings.app_pin = norm;
   inMemoryStore.settings.app_security_pin = norm;
-  if (!db) return true;
-  try {
-    await db.exec(`
-      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    `).catch(() => null);
-
-    await db.prepare("INSERT INTO settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    await db.prepare("INSERT INTO settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    await db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    await db.prepare("INSERT INTO app_settings (key, value) VALUES ('app_security_pin', ?) ON CONFLICT(key) DO UPDATE SET value = ?").bind(norm, norm).run().catch(() => null);
-    return true;
-  } catch (err) {
-    console.error('Error updating PIN in D1:', err);
-    throw err;
-  }
+  return true;
 }
 
 function extractIncomingPin(request, url) {
@@ -716,7 +712,8 @@ async function ensureD1Initialized(db) {
 
     d1Initialized = true;
   } catch (err) {
-    console.error('[D1 Initialization Warning]:', err);
+    console.error('[D1 Initialization Failed]:', err);
+    throw err;
   }
 }
 
@@ -736,19 +733,32 @@ export default {
 
     const url = new URL(request.url);
     const db = env.DB;
+    let databaseInitError = null;
     if (db) {
-      await ensureD1Initialized(db);
+      try {
+        await ensureD1Initialized(db);
+      } catch (err) {
+        databaseInitError = err;
+        console.error('[D1 Readiness Failure]:', err);
+      }
     }
+    const databaseReady = Boolean(db) && !databaseInitError && d1Initialized;
 
     // 2. Health & Diagnostics Endpoints
     if (url.pathname === '/api/health' || url.pathname === '/health' || url.pathname === '/api/worker-health') {
+      const production = env.ENVIRONMENT === 'production';
       return sendJson({
-        status: 'ok',
+        status: databaseReady ? 'ok' : production ? 'error' : 'degraded',
         app: 'মাহা এন্টারপ্রাইজ (Maha Enterprise)',
         version: '1.5.0 PRO',
-        database: db ? 'Cloudflare D1 (SQLite Edge)' : 'In-Memory Fallback',
+        database: databaseReady ? 'Cloudflare D1 (SQLite Edge)' : db ? 'Cloudflare D1 (not ready)' : 'In-Memory Fallback',
         timestamp: new Date().toISOString(),
-      });
+      }, databaseReady || !production ? 200 : 503);
+    }
+
+    // Production requests must never fall back to volatile in-memory accounting data.
+    if (url.pathname.startsWith('/api/') && !databaseReady && (env.ENVIRONMENT === 'production' || db)) {
+      return sendJson({ success: false, error: 'ব্যবসার ডাটাবেজ এখন প্রস্তুত নয়। কোনো লেনদেন গ্রহণ করা হয়নি।' }, 503);
     }
 
     // 3. API Route Handler
@@ -829,7 +839,8 @@ export default {
         }
       }
 
-      if (incomingPin && !isSettingsPinUpdate && incomingPin !== activePin) {
+      const allowUnconfiguredPinInDevelopment = env.ENVIRONMENT !== 'production' && !activePin;
+      if (!isSettingsPinUpdate && !allowUnconfiguredPinInDevelopment && !isPinAuthorized(incomingPin, activePin)) {
         return sendJson({ success: false, error: 'অননুমোদিত এক্সেস: সঠিক পিন কোড প্রদান করুন' }, 401);
       }
 
@@ -1312,7 +1323,7 @@ export default {
               if (entries.length > 0) {
                 const batchInserts = [];
                 for (const entry of entries) {
-                  const eDate = entry.date || new Date().toISOString().split('T')[0];
+                  const eDate = entry.date || getBstDateString();
                   const debitAmt = roundMoney(entry.debit || 0);
                   const creditAmt = roundMoney(entry.credit || 0);
                   if (debitAmt === 0 && creditAmt === 0) continue;
@@ -1480,7 +1491,7 @@ export default {
           const action = partyActionMatch[2];
           const body = await request.json();
           const amt = roundMoney(body.amount);
-          const entryDate = body.entry_date || new Date().toISOString().split('T')[0];
+          const entryDate = body.entry_date || getBstDateString();
           const isTest = body.is_test_draft ? 1 : 0;
 
           if (db) {
@@ -1554,7 +1565,7 @@ export default {
           const body = await request.json();
           const partyId = body.party_id;
           const amt = roundMoney(body.amount);
-          const entryDate = body.entry_date || new Date().toISOString().split('T')[0];
+          const entryDate = body.entry_date || getBstDateString();
           const desc = body.description || 'পূর্বের বকেয়া সমন্বয়';
 
           if (db) {
@@ -1714,7 +1725,7 @@ export default {
             else if (paidAmount <= 0) payMethod = 'DUE';
             else payMethod = 'PARTIAL';
 
-            const purDate = body.purchase_date || new Date().toISOString().split('T')[0];
+            const purDate = body.purchase_date || getBstDateString();
             const dateStr = purDate.replace(/-/g, '');
             const invoiceNo = `PUR-${dateStr}-${Date.now().toString().slice(-4)}`;
 
@@ -2014,7 +2025,7 @@ export default {
                 : 0
             );
 
-            const saleDate = body.sale_date || new Date().toISOString().split('T')[0];
+            const saleDate = body.sale_date || getBstDateString();
             const dateStr = saleDate.replace(/-/g, '');
             const invoiceNo = `SAL-${dateStr}-${Date.now().toString().slice(-4)}`;
 
@@ -2190,7 +2201,7 @@ export default {
           }
 
           const isTest = body.is_test_draft ? 1 : 0;
-          const dateStr = (body.sale_date || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+          const dateStr = (body.sale_date || getBstDateString()).replace(/-/g, '');
           const baseInvoiceNo = `SAL-${dateStr}-${Date.now().toString().slice(-4)}`;
 
           const custName = (body.customer_name || body.buyer_name || body.party_name || '').trim();
@@ -2749,7 +2760,7 @@ export default {
           const amt = roundMoney(body.amount);
           const partyId = body.party_id;
           const isTest = body.is_test_draft ? 1 : 0;
-          const entryDate = body.entry_date || new Date().toISOString().split('T')[0];
+          const entryDate = body.entry_date || getBstDateString();
 
           if (db) {
             const party = await db.prepare('SELECT * FROM parties WHERE id = ?').bind(partyId).first();
@@ -2829,7 +2840,7 @@ export default {
 
         // --- CASHBOOK ---
         if (url.pathname === '/api/cashbook') {
-          const date = url.searchParams.get('date') || new Date().toISOString().split('T')[0];
+          const date = url.searchParams.get('date') || getBstDateString();
           const sectorParam = url.searchParams.get('sector');
           const isSectorScoped = Boolean(sectorParam && sectorParam !== 'all');
 
@@ -3530,7 +3541,7 @@ export default {
             const mSalesStmt = isSectorScoped
               ? db.prepare(mSalesSql).bind(monthStart, today, sectorParam)
               : db.prepare(mSalesSql).bind(monthStart, today);
-            const monthlySales = await mSalesStmt.first().catch(() => ({ rev: 0, gp: 0 }));
+            const monthlySales = await mSalesStmt.first();
             monthlyRev = monthlySales?.rev || 0;
             monthlyGp = monthlySales?.gp || 0;
 
@@ -3540,10 +3551,10 @@ export default {
             const mExpStmt = isSectorScoped
               ? db.prepare(mExpSql).bind(monthStart, today, sectorParam)
               : db.prepare(mExpSql).bind(monthStart, today);
-            const expRow = await mExpStmt.first().catch(() => ({ s: 0 }));
+            const expRow = await mExpStmt.first();
             monthlyExp = expRow?.s || 0;
 
-            const shrinkRow = await db.prepare("SELECT COALESCE(SUM(cost_value), 0) as s FROM stock_adjustments WHERE adjustment_date >= ? AND adjustment_date <= ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0").bind(monthStart, today).first().catch(() => ({ s: 0 }));
+            const shrinkRow = await db.prepare("SELECT COALESCE(SUM(cost_value), 0) as s FROM stock_adjustments WHERE adjustment_date >= ? AND adjustment_date <= ? AND COALESCE(is_test_draft, 0) = 0 AND COALESCE(is_deleted, 0) = 0").bind(monthStart, today).first();
             monthlyShrinkage = shrinkRow?.s || 0;
           }
 
@@ -3574,7 +3585,7 @@ export default {
         }
 
         if (url.pathname === '/api/reports/pnl') {
-          const startDate = url.searchParams.get('startDate') || new Date().toISOString().split('T')[0];
+          const startDate = url.searchParams.get('startDate') || getBstDateString();
           const endDate = url.searchParams.get('endDate') || startDate;
           const sectorParam = url.searchParams.get('sector');
           const isSectorScoped = Boolean(sectorParam && sectorParam !== 'all');
