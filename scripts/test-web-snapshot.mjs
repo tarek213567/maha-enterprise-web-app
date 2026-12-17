@@ -305,7 +305,10 @@ assert.equal(sql.prepare('SELECT current_stock_kg FROM commodities WHERE id=2').
 assert.equal(sql.prepare('SELECT is_deleted FROM sales WHERE id=9805').get().is_deleted,1);
 assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-SALE-INSUFFICIENT-9805'").get().id,'REC-SALE-INSUFFICIENT-9805');
 
-insertRecycleFixture('REC-BAD-JSON','unknown','{',0);
+sql.prepare(`
+  INSERT INTO recycle_bin (id,module_type,module_label,original_id,title,amount,payload_json,deleted_at,expires_at)
+  VALUES ('REC-BAD-JSON','note','Note','REC-BAD-JSON','Malformed restore fixture',0,'{',?,?)
+`).run(restoreNow,restoreExpiry);
 await call('/recycle-bin/restore/REC-BAD-JSON','POST',undefined,409);
 assert.equal(sql.prepare("SELECT id FROM recycle_bin WHERE id='REC-BAD-JSON'").get().id,'REC-BAD-JSON');
 insertRecycleFixture('REC-UNKNOWN-MODULE','unknown',{fixture:true},0);
@@ -323,4 +326,4 @@ for (const path of ['/api/health', '/api/commodities']) {
   assert.equal(response.status, 503, `Production must fail closed when D1 is unavailable: ${path}`);
 }
 
-console.log('PASS: protected snapshot export, duplicate/malformed import rejection, correct journals, GADDI reports, restore rollback, missing-row recovery, and replay without duplication.');
+console.log('PASS: D1 readiness, PIN/settings security, fail-closed backups, party resolution, sector-safe purchase/sale/shrinkage/cashbook restore, stock guards, snapshot recovery and journal integrity.');
