@@ -1,6 +1,7 @@
 import { isPinAuthorized } from './security.js';
 import { createDatabaseSnapshot, recoverDatabaseSnapshot, SnapshotInputError, MAX_SNAPSHOT_BYTES } from './databaseSnapshot.js';
 import { initializeExpenseLedger, handleExpenseLedger } from './expenseLedger.js';
+import { restoreRecycleBinItem } from './recycleBinRestore.js';
 import { prepareCustomers, saveCustomerImport } from './customerExcelImport.js';
 import { editCustomerStatementEntry, enrichStatementEntries, isStatementCustomer } from './customerStatementEdit.js';
 import { sendExcelBackupToTelegram, generateRoyalExcelBuffer } from './royalExcelBackup.js';
@@ -3307,224 +3308,25 @@ export default {
         const restoreMatch = url.pathname.match(/^\/api\/recycle-bin\/restore\/([^\/]+)$/);
         if (restoreMatch && request.method === 'POST') {
           const recId = restoreMatch[1];
-          let item = null;
-          if (db) {
-            item = await db.prepare('SELECT * FROM recycle_bin WHERE id = ?').bind(recId).first();
-          } else {
-            item = inMemoryStore.recycle_bin.find(x => x.id === recId);
+          if (!db) {
+            return sendJson({ success: false, error: 'রেকর্ড Restore করার জন্য স্থায়ী ডাটাবেজ সংযোগ প্রয়োজন। রিসাইকেল আইটেমটি অক্ষত রাখা হয়েছে।' }, 503);
           }
 
+          const item = await db.prepare('SELECT * FROM recycle_bin WHERE id = ?').bind(recId).first();
           if (!item) {
             return sendJson({ success: false, error: 'রিসাইকেল বিনে আইটেমটি পাওয়া যায়নি বা মেয়াদোত্তীর্ণ হয়েছে' }, 404);
           }
 
-          let payload = {};
           try {
-            payload = JSON.parse(item.payload_json);
-          } catch (e) {
-            payload = {};
+            const restored = await restoreRecycleBinItem(db, item, recId);
+            return sendJson({ success: true, message: restored.message });
+          } catch (restoreErr) {
+            console.error('[RecycleBin Restore Error]:', restoreErr);
+            return sendJson(
+              { success: false, error: `পুনরুদ্ধার ত্রুটি: ${restoreErr.message || 'ডাটাবেজ অপারেশন ব্যর্থ হয়েছে'}` },
+              Number.isInteger(restoreErr.status) ? restoreErr.status : 500
+            );
           }
-
-          if (db) {
-            try {
-              if (item.module_type === 'purchase') {
-                const pur = payload.purchase;
-                if (pur) {
-                  await db.prepare(`
-                    INSERT OR REPLACE INTO purchases (
-                      id, invoice_no, purchase_date, party_id, commodity_id, bags_count,
-                      gross_weight_kg, bag_deduction_kg, net_weight_kg, net_weight_mon,
-                      rate_per_mon, gross_amount, labor_cost, transport_cost, bag_cost, other_cost,
-                      total_landed_cost, cost_per_mon, cost_per_kg, payment_method,
-                      paid_amount, due_amount, previous_wac_per_kg, new_wac_per_kg, is_test_draft, notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                  `).bind(
-                    pur.id, pur.invoice_no, pur.purchase_date, pur.party_id, pur.commodity_id, pur.bags_count || 0,
-                    pur.gross_weight_kg, pur.bag_deduction_kg || 0, pur.net_weight_kg, pur.net_weight_mon,
-                    pur.rate_per_mon, pur.gross_amount, pur.labor_cost || 0, pur.transport_cost || 0, pur.bag_cost || 0, pur.other_cost || 0,
-                    pur.total_landed_cost, pur.cost_per_mon, pur.cost_per_kg, pur.payment_method || 'CASH',
-                    pur.paid_amount || 0, pur.due_amount || 0, pur.previous_wac_per_kg || 0, pur.new_wac_per_kg || 0, pur.is_test_draft || 0, pur.notes || ''
-                  ).run();
-
-                  await db.prepare('UPDATE purchases SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(pur.id).run().catch(() => null);
-
-                  await db.prepare(`
-                    UPDATE commodities SET
-                      current_stock_kg = current_stock_kg + ?,
-                      current_stock_bags = current_stock_bags + ?,
-                      updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                  `).bind(pur.net_weight_kg, pur.bags_count || 0, pur.commodity_id).run();
-
-                  if (pur.party_id) {
-                    const netSupp = subMoney(pur.paid_amount || 0, pur.gross_amount);
-                    await db.prepare('UPDATE parties SET current_balance = current_balance + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-                      .bind(netSupp, pur.party_id).run();
-                  }
-
-                  if (payload.ledger && payload.ledger.length > 0) {
-                    for (const l of payload.ledger) {
-                      await db.prepare(`
-                        INSERT OR REPLACE INTO party_ledger (id, entry_date, party_id, transaction_type, reference_id, reference_no, debit, credit, running_balance, is_test_draft, description, is_deleted, deleted_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                      `).bind(l.id, l.entry_date, l.party_id, l.transaction_type, l.reference_id, l.reference_no, l.debit, l.credit, l.running_balance, l.is_test_draft || 0, l.description).run().catch(() => null);
-                    }
-                  }
-
-                  if (payload.cash && payload.cash.length > 0) {
-                    for (const c of payload.cash) {
-                      await db.prepare(`
-                        INSERT OR REPLACE INTO cashbook (id, entry_date, entry_type, category, amount, payment_mode, reference_id, reference_no, party_id, is_test_draft, description, is_deleted, deleted_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                      `).bind(c.id, c.entry_date, c.entry_type, c.category, c.amount, c.payment_mode || 'CASH', c.reference_id, c.reference_no, c.party_id, c.is_test_draft || 0, c.description).run().catch(() => null);
-                    }
-                  }
-                }
-              } else if (item.module_type === 'sale') {
-                const sales = payload.sales || [];
-                for (const s of sales) {
-                  await db.prepare(`
-                    INSERT OR REPLACE INTO sales (
-                      id, invoice_no, sale_date, party_id, commodity_id, bags_count,
-                      gross_weight_kg, bag_deduction_kg, net_weight_kg, net_weight_mon,
-                      rate_per_mon, gross_amount, loading_charge, damaged_bag_deduction, discount_amount,
-                      net_invoice_amount, payment_method, paid_amount, due_amount,
-                      vehicle_no, driver_name, driver_phone, destination,
-                      cogs_amount, realized_profit, is_test_draft, notes,
-                      previous_due, remaining_due, is_deleted, deleted_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                  `).bind(
-                    s.id, s.invoice_no, s.sale_date, s.party_id, s.commodity_id, s.bags_count || 0,
-                    s.gross_weight_kg, s.bag_deduction_kg || 0, s.net_weight_kg, s.net_weight_mon,
-                    s.rate_per_mon, s.gross_amount, s.loading_charge || 0, s.damaged_bag_deduction || 0, s.discount_amount || 0,
-                    s.net_invoice_amount, s.payment_method || 'CASH', s.paid_amount || 0, s.due_amount || 0,
-                    s.vehicle_no || '', s.driver_name || '', s.driver_phone || '', s.destination || '',
-                    s.cogs_amount || 0, s.realized_profit || 0, s.is_test_draft || 0, s.notes || '',
-                    s.previous_due || 0, s.remaining_due || 0
-                  ).run();
-
-                  await db.prepare('UPDATE sales SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(s.id).run().catch(() => null);
-
-                  await db.prepare(`
-                    UPDATE commodities SET
-                      current_stock_kg = MAX(0, current_stock_kg - ?),
-                      current_stock_bags = MAX(0, current_stock_bags - ?),
-                      updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                  `).bind(s.net_weight_kg, s.bags_count || 0, s.commodity_id).run();
-
-                  if (s.party_id) {
-                    const netCust = subMoney(s.net_invoice_amount, s.paid_amount || 0);
-                    await db.prepare('UPDATE parties SET current_balance = current_balance + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-                      .bind(netCust, s.party_id).run();
-                  }
-                }
-
-                if (payload.ledger && payload.ledger.length > 0) {
-                  for (const l of payload.ledger) {
-                    await db.prepare(`
-                      INSERT OR REPLACE INTO party_ledger (id, entry_date, party_id, transaction_type, reference_id, reference_no, debit, credit, running_balance, is_test_draft, description, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                    `).bind(l.id, l.entry_date, l.party_id, l.transaction_type, l.reference_id, l.reference_no, l.debit, l.credit, l.running_balance, l.is_test_draft || 0, l.description).run().catch(() => null);
-                  }
-                }
-
-                if (payload.cash && payload.cash.length > 0) {
-                  for (const c of payload.cash) {
-                    await db.prepare(`
-                      INSERT OR REPLACE INTO cashbook (id, entry_date, entry_type, category, amount, payment_mode, reference_id, reference_no, party_id, is_test_draft, description, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                    `).bind(c.id, c.entry_date, c.entry_type, c.category, c.amount, c.payment_mode || 'CASH', c.reference_id, c.reference_no, c.party_id, c.is_test_draft || 0, c.description).run().catch(() => null);
-                  }
-                }
-              } else if (item.module_type === 'party' || item.module_type === 'customer' || item.module_type === 'creditor') {
-                const pt = payload.party || payload.customer || payload.creditor || payload;
-                if (pt && pt.id) {
-                  const unsoft = await db.prepare('UPDATE parties SET is_active = 1, is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(pt.id).run().catch(() => null);
-                  if (!unsoft || unsoft.meta?.changes === 0) {
-                    await db.prepare(`
-                      INSERT OR REPLACE INTO parties (id, name, phone, address, party_type, sector, opening_balance, current_balance, notes, is_active, is_pinned, is_test_draft, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, NULL)
-                    `).bind(pt.id, pt.name, pt.phone || '', pt.address || '', pt.party_type || 'BUYER', pt.sector || 'general', pt.opening_balance || 0, pt.current_balance || 0, pt.notes || '', pt.is_pinned || 0, pt.is_test_draft || 0).run().catch(() => null);
-                  }
-                }
-              } else if (item.module_type === 'crop' || item.module_type === 'commodity') {
-                const cm = payload.commodity || payload.crop || payload;
-                if (cm && cm.id) {
-                  const unsoft = await db.prepare('UPDATE commodities SET is_active = 1, is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(cm.id).run().catch(() => null);
-                  if (!unsoft || unsoft.meta?.changes === 0) {
-                    await db.prepare(`
-                      INSERT OR REPLACE INTO commodities (id, name_bn, name_en, default_bag_weight_kg, current_stock_kg, current_stock_bags, current_wac_per_kg, current_wac_per_mon, notes, is_active, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NULL)
-                    `).bind(cm.id, cm.name_bn, cm.name_en || '', cm.default_bag_weight_kg || 80, cm.current_stock_kg || 0, cm.current_stock_bags || 0, cm.current_wac_per_kg || 0, cm.current_wac_per_mon || 0, cm.notes || '').run().catch(() => null);
-                  }
-                }
-              } else if (item.module_type === 'cashbook' || item.module_type === 'cash') {
-                const cb = payload.entry || payload;
-                if (cb && cb.id) {
-                  const unsoft = await db.prepare('UPDATE cashbook SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(cb.id).run().catch(() => null);
-                  if (!unsoft || unsoft.meta?.changes === 0) {
-                    await db.prepare(`
-                      INSERT OR REPLACE INTO cashbook (id, entry_date, entry_type, category, amount, payment_mode, reference_id, reference_no, party_id, is_test_draft, description, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                    `).bind(cb.id, cb.entry_date, cb.entry_type, cb.category, cb.amount, cb.payment_mode || 'CASH', cb.reference_id, cb.reference_no, cb.party_id, cb.is_test_draft || 0, cb.description).run().catch(() => null);
-                  }
-                }
-              } else if (item.module_type === 'expense') {
-                const exp = payload.expense || payload;
-                if (exp && exp.id) {
-                  const unsoft = await db.prepare('UPDATE expenses SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(exp.id).run();
-                  if (!unsoft.meta?.changes) {
-                    if (exp.posting_key || exp.account_id || exp.category_override) {
-                      return sendJson({ success: false, error: 'মূল খরচের রেকর্ড নেই। স্বয়ংক্রিয় পুনরুদ্ধারে টাকার হিসাব পরিবর্তন করা হয়নি।' }, 409);
-                    }
-                    await db.prepare(`
-                      INSERT INTO expenses (id,expense_date,category,amount,paid_to,payment_mode,is_test_draft,notes,sector,is_deleted)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    `).bind(exp.id,exp.expense_date,exp.category,exp.amount,exp.paid_to || '',exp.payment_mode || 'CASH',exp.is_test_draft || 0,exp.notes || '',exp.sector || 'general').run();
-                  }
-                }
-              } else if (item.module_type === 'note') {
-                const nt = payload.note || payload;
-                if (nt && nt.id) {
-                  const unsoft = await db.prepare('UPDATE notes SET is_deleted = 0, deleted_at = NULL WHERE id = ?').bind(nt.id).run().catch(() => null);
-                  if (!unsoft || unsoft.meta?.changes === 0) {
-                    await db.prepare(`
-                      INSERT OR REPLACE INTO notes (id, title, content, category, is_pinned, is_deleted, deleted_at)
-                      VALUES (?, ?, ?, ?, ?, 0, NULL)
-                    `).bind(nt.id, nt.title, nt.content || '', nt.category || 'সাধারণ', nt.is_pinned || 0).run().catch(() => null);
-                  }
-                }
-              } else if (item.module_type === 'ledger') {
-                const l = payload.entry;
-                if (l) {
-                  await db.prepare(`
-                    INSERT OR REPLACE INTO party_ledger (id, entry_date, party_id, transaction_type, reference_id, reference_no, debit, credit, running_balance, is_test_draft, description, notes, is_deleted, deleted_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
-                  `).bind(l.id, l.entry_date, l.party_id, l.transaction_type, l.reference_id, l.reference_no, l.debit, l.credit, l.running_balance, l.is_test_draft || 0, l.description, l.notes || '').run().catch(() => null);
-
-                  const party = await db.prepare('SELECT * FROM parties WHERE id = ?').bind(l.party_id).first();
-                  const { results: allRows } = await db.prepare('SELECT * FROM party_ledger WHERE party_id = ? ORDER BY entry_date ASC, id ASC').bind(l.party_id).all();
-                  let running = party ? (party.opening_balance || 0) : 0;
-                  for (const r of (allRows || [])) {
-                    running = roundMoney(running + (r.debit || 0) - (r.credit || 0));
-                    await db.prepare('UPDATE party_ledger SET running_balance = ? WHERE id = ?').bind(running, r.id).run();
-                  }
-                  await db.prepare('UPDATE parties SET current_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(running, l.party_id).run();
-                }
-              }
-
-              // Remove restored item from recycle_bin
-              await db.prepare('DELETE FROM recycle_bin WHERE id = ?').bind(recId).run();
-              return sendJson({ success: true, message: 'রেকর্ডটি সফলভাবে পুনরুদ্ধার (Restore) করা হয়েছে' });
-            } catch (restoreErr) {
-              console.error('[RecycleBin Restore Error]:', restoreErr);
-              return sendJson({ success: false, error: `পুনরুদ্ধার ত্রুটি: ${restoreErr.message}` }, 500);
-            }
-          }
-
-          inMemoryStore.recycle_bin = inMemoryStore.recycle_bin.filter(x => x.id !== recId);
-          return sendJson({ success: true, message: 'রেকর্ডটি সফলভাবে পুনরুদ্ধার করা হয়েছে' });
         }
 
         // --- REPORTS & DASHBOARD (POWERED BY SINGLE-SOURCE-OF-TRUTH BST LEDGER) ---
