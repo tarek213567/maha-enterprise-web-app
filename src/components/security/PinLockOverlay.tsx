@@ -11,33 +11,86 @@ export const PinLockOverlay: React.FC = () => {
   const [isShaking, setIsShaking] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [unlockedSuccess, setUnlockedSuccess] = useState(false);
+  const [isSetupMode, setIsSetupMode] = useState(false);
+  const [setupStep, setSetupStep] = useState<'create' | 'confirm'>('create');
+  const [firstSetupPin, setFirstSetupPin] = useState('');
 
-  // Unlock verification
+  useEffect(() => {
+    if (!window.api?.auth?.getPinStatus) return;
+    let cancelled = false;
+    dbService.auth.getPinStatus().then((status) => {
+      if (!cancelled && !status.isConfigured) {
+        setIsSetupMode(true);
+        setSetupStep('create');
+      }
+    }).catch(() => {
+      if (!cancelled) setErrorMessage('PIN সেটিংস যাচাই করা যায়নি। অ্যাপ পুনরায় চালু করুন।');
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const completeUnlock = useCallback((candidateEn: string) => {
+    setUnlockedSuccess(true);
+    setErrorMessage('');
+    try {
+      sessionStorage.setItem('maha_pin', candidateEn);
+      sessionStorage.setItem('maha_app_pin', candidateEn);
+      localStorage.setItem('maha_pin', candidateEn);
+      localStorage.setItem('maha_app_pin', candidateEn);
+      localStorage.setItem('pin', candidateEn);
+    } catch (e) {}
+    setTimeout(() => {
+      unlockApp();
+      setPin('');
+      setUnlockedSuccess(false);
+    }, 250);
+  }, [unlockApp]);
+
+  // Verify the existing PIN, or create a new one on a fresh desktop installation.
   const verifyPin = useCallback(async (candidate: string) => {
     const candidateEn = toEnglishDigits(candidate).trim();
-    const activePin = getActivePin();
+    if (!/^\d{4}$/.test(candidateEn)) return;
 
-    const isValid = /^\d{4}$/.test(candidateEn) && (
+    if (isSetupMode) {
+      if (setupStep === 'create') {
+        setFirstSetupPin(candidateEn);
+        setSetupStep('confirm');
+        setPin('');
+        setErrorMessage('');
+        return;
+      }
+      if (candidateEn !== firstSetupPin) {
+        setFirstSetupPin('');
+        setSetupStep('create');
+        setPin('');
+        setIsShaking(true);
+        setErrorMessage('দুইবার দেওয়া PIN মিলেনি। নতুন করে PIN সেট করুন।');
+        setTimeout(() => setIsShaking(false), 400);
+        return;
+      }
+      const result = await dbService.auth.setupPin(candidateEn);
+      if (!result.success) {
+        setPin('');
+        setIsShaking(true);
+        setErrorMessage(result.message || 'নতুন PIN সেট করা যায়নি।');
+        setTimeout(() => setIsShaking(false), 400);
+        return;
+      }
+      setIsSetupMode(false);
+      setFirstSetupPin('');
+      completeUnlock(candidateEn);
+      return;
+    }
+
+    const activePin = getActivePin();
+    const isValid = (
       !window.api && !navigator.onLine
         ? Boolean(activePin && candidateEn === activePin)
         : await dbService.auth.verifyPin(candidateEn)
     );
 
     if (isValid) {
-      setUnlockedSuccess(true);
-      setErrorMessage('');
-      try {
-        sessionStorage.setItem('maha_pin', candidateEn);
-        sessionStorage.setItem('maha_app_pin', candidateEn);
-        localStorage.setItem('maha_pin', candidateEn);
-        localStorage.setItem('maha_app_pin', candidateEn);
-        localStorage.setItem('pin', candidateEn);
-      } catch (e) {}
-      setTimeout(() => {
-        unlockApp();
-        setPin('');
-        setUnlockedSuccess(false);
-      }, 250);
+      completeUnlock(candidateEn);
     } else {
       setIsShaking(true);
       setErrorMessage('ভুল পিন কোড, আবার চেষ্টা করুন');
@@ -46,7 +99,7 @@ export const PinLockOverlay: React.FC = () => {
         setIsShaking(false);
       }, 400);
     }
-  }, [getActivePin, unlockApp]);
+  }, [getActivePin, isSetupMode, setupStep, firstSetupPin, completeUnlock]);
 
   // Handle number input
   const handleDigit = useCallback((digit: string) => {
@@ -125,7 +178,9 @@ export const PinLockOverlay: React.FC = () => {
         </h2>
         <p className="text-xs text-amber-400/90 font-medium mt-1 flex items-center justify-center gap-1.5">
           <Lock className="w-3.5 h-3.5" />
-          নিরাপত্তা স্ক্রিন লক • পিন কোড দিন
+          {isSetupMode
+            ? (setupStep === 'create' ? 'প্রথমবারের জন্য নতুন ৪ সংখ্যার PIN সেট করুন' : 'নিশ্চিত করতে একই PIN আবার লিখুন')
+            : 'নিরাপত্তা স্ক্রিন লক • পিন কোড দিন'}
         </p>
 
         {/* 4 Bullet Indicators (● ● ● ●) */}
