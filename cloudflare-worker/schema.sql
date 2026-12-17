@@ -258,6 +258,15 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+  ip_hash TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  blocked_until INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_blocked ON auth_rate_limits(blocked_until);
+
 -- Default seeds for Parties (Walk-in & Standard Parties)
 INSERT OR IGNORE INTO parties (id, name, phone, address, party_type, sector, opening_balance, current_balance, notes, is_active, is_pinned) VALUES
 (1, 'সাধারণ বিক্রেতা', '', '', 'SUPPLIER', 'mustard', 0, 0, 'সাধারণ নগদ বিক্রেতা ও কৃষক', 1, 1),
