@@ -370,6 +370,29 @@ const noteDeleteRecycle = sql.prepare("SELECT id FROM recycle_bin WHERE module_t
 await call('/recycle-bin/restore/'+noteDeleteRecycle.id,'POST');
 assert.equal(sql.prepare('SELECT is_deleted FROM notes WHERE id=9806').get().is_deleted,0);
 
+const originalPartyName = sql.prepare('SELECT name FROM parties WHERE id=9801').get().name;
+const safePartyEdit = await executeAiAction(DB, {}, {
+  type:'UNIVERSAL_DB_MUTATION',table:'parties',filter:{id:9801},data:{name:'Renamed Supplier'},
+});
+assert.equal(safePartyEdit.success,true);
+const partyEditRecycle = sql.prepare("SELECT id FROM recycle_bin WHERE module_type='party_edit' AND original_id='9801' ORDER BY rowid DESC LIMIT 1").get();
+sql.prepare('UPDATE parties SET current_balance=-7777 WHERE id=9801').run();
+await call('/recycle-bin/restore/'+partyEditRecycle.id,'POST');
+assert.equal(sql.prepare('SELECT name FROM parties WHERE id=9801').get().name,originalPartyName);
+assert.equal(sql.prepare('SELECT current_balance FROM parties WHERE id=9801').get().current_balance,-7777);
+
+const originalCommodityName = sql.prepare('SELECT name_en FROM commodities WHERE id=3').get().name_en;
+const safeCommodityEdit = await executeAiAction(DB, {}, {
+  type:'UNIVERSAL_DB_MUTATION',table:'commodities',filter:{id:3},data:{name_en:'Renamed Jute'},
+});
+assert.equal(safeCommodityEdit.success,true);
+const commodityEditRecycle = sql.prepare("SELECT id FROM recycle_bin WHERE module_type='commodity_edit' AND original_id='3' ORDER BY rowid DESC LIMIT 1").get();
+sql.prepare('UPDATE commodities SET current_stock_kg=12345,current_stock_bags=777 WHERE id=3').run();
+await call('/recycle-bin/restore/'+commodityEditRecycle.id,'POST');
+assert.equal(sql.prepare('SELECT name_en FROM commodities WHERE id=3').get().name_en,originalCommodityName);
+assert.equal(sql.prepare('SELECT current_stock_kg FROM commodities WHERE id=3').get().current_stock_kg,12345);
+assert.equal(sql.prepare('SELECT current_stock_bags FROM commodities WHERE id=3').get().current_stock_bags,777);
+
 const unsafeCss = await executeAiAction(DB, {}, {
   type:'DYNAMIC_OVERRIDE',data:{overrideType:'HTML',targetKey:'test-override',content:'<script>alert(1)</script>'},
 });
