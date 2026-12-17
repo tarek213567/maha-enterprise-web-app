@@ -3756,7 +3756,7 @@ export default {
         // View cloud backup logs (GET /api/backup/logs)
         if (url.pathname === '/api/backup/logs' || url.pathname === '/api/system/backup/logs') {
           if (db) {
-            const logs = (await db.prepare('SELECT * FROM backup_logs ORDER BY created_at DESC LIMIT 50').all().catch(() => ({ results: [] }))).results;
+            const logs = (await db.prepare('SELECT * FROM backup_logs ORDER BY created_at DESC LIMIT 50').all()).results;
             return sendJson({ success: true, logs: logs || [] });
           }
           return sendJson({ success: true, logs: [] });
