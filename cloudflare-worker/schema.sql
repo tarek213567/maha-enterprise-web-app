@@ -293,7 +293,10 @@ INSERT OR IGNORE INTO app_settings (key, value) VALUES
 ('mon_kg_rate', '40'),
 
 
-('theme_mode', 'obsidian-gold');
+('theme_mode', 'obsidian-gold'),
+('sub_title', 'পাইকারি শস্য বাণিজ্য ও আড়তদারি | চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
+('proprietor', ''),
+('contacts', '');
 
 INSERT OR IGNORE INTO settings (key, value) VALUES
 ('org_name', 'মাহা এন্টারপ্রাইজ'),
@@ -304,7 +307,10 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
 ('mon_kg_rate', '40'),
 
 
-('theme_mode', 'obsidian-gold');
+('theme_mode', 'obsidian-gold'),
+('sub_title', 'পাইকারি শস্য বাণিজ্য ও আড়তদারি | চাচকৈড় বাজার, গুরুদাসপুর, নাটোর'),
+('proprietor', ''),
+('contacts', '');
 -- 11. Cloud Backup Logs (Telegram & Server Backups)
 CREATE TABLE IF NOT EXISTS backup_logs (
   id TEXT PRIMARY KEY,
