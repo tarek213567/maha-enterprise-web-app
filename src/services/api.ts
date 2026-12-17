@@ -56,7 +56,10 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
   const res = await fetch(endpoint, { ...options, headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `HTTP ${res.status}`);
+    const apiError = new Error(err.error || `HTTP ${res.status}`) as Error & { status: number; details?: unknown };
+    apiError.status = res.status;
+    apiError.details = err;
+    throw apiError;
   }
   return res.json();
 }
@@ -209,7 +212,8 @@ export const dbService = {
       if (window.api?.parties?.delete) return window.api.parties.delete(id);
       try {
         return await apiFetch<{ success: boolean; message: string }>(`/api/customers/${id}`, { method: 'DELETE' });
-      } catch {
+      } catch (error) {
+        if ((error as { status?: number })?.status !== 404) throw error;
         return await apiFetch<{ success: boolean; message: string }>(`/api/parties/${id}`, { method: 'DELETE' });
       }
     },
@@ -218,7 +222,8 @@ export const dbService = {
       if (window.api?.parties?.delete) return window.api.parties.delete(id);
       try {
         return await apiFetch<{ success: boolean; message: string }>(`/api/creditors/${id}`, { method: 'DELETE' });
-      } catch {
+      } catch (error) {
+        if ((error as { status?: number })?.status !== 404) throw error;
         return await apiFetch<{ success: boolean; message: string }>(`/api/parties/${id}`, { method: 'DELETE' });
       }
     },
