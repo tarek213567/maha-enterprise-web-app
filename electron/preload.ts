@@ -77,6 +77,12 @@ export const api = {
     getPnL: (startDate: string, endDate: string) => ipcRenderer.invoke('reports:getPnL', startDate, endDate),
     verifyStockIntegrity: (commodityId?: number) => ipcRenderer.invoke('reports:verifyStockIntegrity', commodityId),
   },
+  auth: {
+    getPinStatus: () => ipcRenderer.invoke('auth:getPinStatus'),
+    setupPin: (newPin: string) => ipcRenderer.invoke('auth:setupPin', newPin),
+    verifyPin: (candidatePin: string) => ipcRenderer.invoke('auth:verifyPin', candidatePin),
+    changePin: (currentPin: string, newPin: string) => ipcRenderer.invoke('auth:changePin', currentPin, newPin),
+  },
   system: {
     backup: (destDir?: string) => ipcRenderer.invoke('system:backup', destDir),
     restoreBackup: (sourcePath: string) => ipcRenderer.invoke('system:restoreBackup', sourcePath),
