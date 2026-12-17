@@ -824,7 +824,7 @@ export default {
         const newCandidate = normalizePin(body.newPin || body.new_pin);
         const activePin = await getActivePin(db);
 
-        if (!newCandidate || newCandidate.length !== 4 || !/^\\d{4}$/.test(newCandidate)) {
+        if (!newCandidate || newCandidate.length !== 4 || !/^\d{4}$/.test(newCandidate)) {
           return sendJson({ success: false, error: 'নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে!' }, 400);
         }
 
