@@ -61,16 +61,31 @@ async function updateSnapshotColumns(db, table, row, changedColumns, cache) {
   if (!columns.length || columns.length !== changedColumns.length) {
     throw restoreError('Edit Snapshot-এ অননুমোদিত কলাম রয়েছে। কোনো ডেটা পরিবর্তন করা হয়নি।', 409);
   }
-  const existing = await db.prepare('SELECT id FROM "' + table + '" WHERE id = ?').bind(row.id).first();
+  const existing = await db.prepare('SELECT * FROM "' + table + '" WHERE id = ?').bind(row.id).first();
   if (!existing) throw restoreError('যে রেকর্ডটি Edit হয়েছিল সেটি আর সক্রিয় নেই। আগে মূল রেকর্ড Restore করুন।', 409);
+  if (table === 'notes' && Number(existing.is_deleted || 0) === 1) {
+    throw restoreError('নোটটি বর্তমানে রিসাইকেল বিনে আছে। আগে নোটটি Restore করুন।', 409);
+  }
+  if ((table === 'parties' || table === 'commodities') &&
+      (Number(existing.is_deleted || 0) === 1 || Number(existing.is_active ?? 1) === 0)) {
+    throw restoreError('হিসাব বা পণ্যটি বর্তমানে নিষ্ক্রিয়। আগে মূল রেকর্ড Restore করুন।', 409);
+  }
+  if (table === 'AiDynamicOverride' && Number(existing.isActive || 0) !== 1) {
+    throw restoreError('ডিজাইন ওভাররাইডটি বর্তমানে নিষ্ক্রিয়। আগে Restore করুন।', 409);
+  }
 
   const setClauses = columns.map((column) => '"' + column + '" = ?');
   const timestampColumn = table === 'AiDynamicOverride' ? '"updatedAt"' : '"updated_at"';
   if (schemaColumns.has(timestampColumn.replaceAll('"', ''))) {
     setClauses.push(timestampColumn + ' = CURRENT_TIMESTAMP');
   }
+  const whereClause = table === 'AiDynamicOverride'
+    ? 'id = ? AND isActive = 1'
+    : (table === 'notes'
+      ? 'id = ? AND COALESCE(is_deleted, 0) = 0'
+      : 'id = ? AND COALESCE(is_deleted, 0) = 0 AND COALESCE(is_active, 1) = 1');
   return db.prepare(
-    'UPDATE "' + table + '" SET ' + setClauses.join(', ') + ' WHERE id = ?'
+    'UPDATE "' + table + '" SET ' + setClauses.join(', ') + ' WHERE ' + whereClause
   ).bind(...columns.map((column) => row[column] === undefined ? null : row[column]), row.id);
 }
 
