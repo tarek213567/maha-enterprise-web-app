@@ -862,65 +862,134 @@ export async function executeAiAction(db, env, action) {
     // ------------------------------------------------------------------------
     if (rawType === 'DELETE' || rawType === 'SOFT_DELETE' || rawType === 'DELETE_RECORD') {
       const table = rawTable || 'notes';
+      const allowedDeleteTables = new Set(['notes', 'AiDynamicOverride']);
+      if (!allowedDeleteTables.has(table)) {
+        return { success: false, error: 'AI দিয়ে এই টেবিলের রেকর্ড Delete করা অনুমোদিত নয়। মূল ফর্ম ব্যবহার করুন।' };
+      }
       const targetId = filter.id || data.id;
       if (!targetId) return { success: false, error: 'রেকর্ড আইডি প্রদান করুন' };
 
-      // Query existing record
-      const existing = await db.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(targetId).first().catch(() => null);
-      if (!existing) return { success: false, error: `${table} টেবিলে আইডি ${targetId} পাওয়া যায়নি` };
+      const existing = await db.prepare('SELECT * FROM "' + table + '" WHERE id = ?').bind(targetId).first();
+      if (!existing) return { success: false, error: table + ' টেবিলে আইডি ' + targetId + ' পাওয়া যায়নি' };
+      if (table === 'notes' && Number(existing.is_deleted || 0) === 1) {
+        return { success: false, error: 'নোটটি ইতিমধ্যে রিসাইকেল বিনে আছে।' };
+      }
 
-      // Move to recycle_bin with 60 days expiry
+      const moduleType = table === 'notes' ? 'note' : 'AI_OVERRIDE';
+      const payload = table === 'notes' ? { note: existing } : { override: existing };
       await createRecycleSnapshot(db, {
-        module_type: table.toUpperCase(),
-        module_label: `${table} রেকর্ড ডিলিট`,
+        module_type: moduleType,
+        module_label: table === 'notes' ? 'নোট ডিলিট' : 'লাইভ ডিজাইন ওভাররাইড ডিলিট',
         original_id: String(targetId),
-        title: existing.name || existing.name_bn || existing.title || existing.invoice_no || existing.lot_no || `রেকর্ড #${targetId}`,
-        amount: Number(existing.amount || existing.net_invoice_amount || existing.gross_amount || 0),
-        payload: existing,
+        title: existing.name || existing.name_bn || existing.title || existing.targetKey || ('রেকর্ড #' + targetId),
+        amount: Number(existing.amount || 0),
+        payload,
       });
 
-      // Delete from active table
-      await db.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(targetId).run();
+      if (table === 'notes') {
+        const result = await db.prepare(
+          'UPDATE notes SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND COALESCE(is_deleted, 0) = 0'
+        ).bind(targetId).run();
+        if (!result.meta?.changes) return { success: false, error: 'নোটটি পরিবর্তিত হয়েছে; Delete করা হয়নি।' };
+      } else {
+        const result = await db.prepare('DELETE FROM AiDynamicOverride WHERE id = ?').bind(targetId).run();
+        if (!result.meta?.changes) return { success: false, error: 'ওভাররাইডটি পাওয়া যায়নি; Delete করা হয়নি।' };
+      }
 
       return {
         success: true,
-        message: `রেকর্ডটি সফলভাবে মুছে ৬০ দিনের রিসাইকেল বিনে স্থানান্তর করা হয়েছে! (১-ক্লিকে রিস্টোর করা সম্ভব) 🗑️`,
+        message: 'রেকর্ডটি রিসাইকেল বিনে স্থানান্তর করা হয়েছে। Restore করা সম্ভব। 🗑️',
       };
     }
 
     // ------------------------------------------------------------------------
-    // ACTION 8: UNIVERSAL DB MUTATION / EDIT RECORD
+    // ACTION 8: ALLOWLISTED NON-FINANCIAL EDITS ONLY
     // ------------------------------------------------------------------------
     if (rawType === 'UNIVERSAL_DB_MUTATION' || rawType === 'EDIT_RECORD' || rawType === 'EDIT_STOCK' || rawType === 'EDIT_CUSTOMER') {
       const table = rawTable || 'parties';
       const targetId = filter.id || data.id;
       if (!targetId) return { success: false, error: 'এডিটের জন্য টার্গেট আইডি প্রয়োজন' };
 
-      const existing = await db.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(targetId).first().catch(() => null);
-      if (!existing) return { success: false, error: `${table} টেবিলে আইডি ${targetId} খুঁজে পাওয়া যায়নি` };
+      const allowedColumnsByTable = {
+        notes: new Set(['title', 'content', 'category', 'is_pinned']),
+        parties: new Set(['name', 'phone', 'address', 'notes', 'is_pinned']),
+        commodities: new Set(['name_bn', 'name_en', 'default_bag_weight_kg', 'notes']),
+        AiDynamicOverride: new Set(['targetKey', 'content']),
+      };
+      const allowedColumns = allowedColumnsByTable[table];
+      if (!allowedColumns) {
+        return { success: false, error: 'AI দিয়ে আর্থিক বা সিস্টেম টেবিল পরিবর্তন করা নিষিদ্ধ।' };
+      }
 
-      // Snapshot before edit
+      const requestedColumns = Object.keys(data).filter((key) => key !== 'id' && key !== 'created_at');
+      if (!requestedColumns.length) return { success: false, error: 'কোনো পরিবর্তনযোগ্য কলাম নেই' };
+      const rejectedColumns = requestedColumns.filter((key) => !allowedColumns.has(key));
+      if (rejectedColumns.length) {
+        return { success: false, error: 'এই কলামগুলো AI দিয়ে পরিবর্তন করা যাবে না: ' + rejectedColumns.join(', ') };
+      }
+
+      if (table === 'AiDynamicOverride') {
+        if (data.targetKey !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(String(data.targetKey))) {
+          return { success: false, error: 'ওভাররাইডের Target Key সঠিক নয়।' };
+        }
+        if (data.content !== undefined) {
+          const css = String(data.content);
+          if (!css || css.length > 12000 || /<\/?script\b|javascript:|@import\b|url\s*\(|expression\s*\(|behavior\s*:|-moz-binding|<\/style|data:/i.test(css)) {
+            return { success: false, error: 'অনিরাপদ CSS ওভাররাইড গ্রহণ করা হয়নি।' };
+          }
+        }
+      }
+
+      const existing = await db.prepare('SELECT * FROM "' + table + '" WHERE id = ?').bind(targetId).first();
+      if (!existing) return { success: false, error: table + ' টেবিলে আইডি ' + targetId + ' খুঁজে পাওয়া যায়নি' };
+      if (table === 'notes' && Number(existing.is_deleted || 0) === 1) {
+        return { success: false, error: 'নোটটি রিসাইকেল বিনে আছে; আগে Restore করুন।' };
+      }
+      if ((table === 'parties' || table === 'commodities') &&
+          (Number(existing.is_deleted || 0) === 1 || Number(existing.is_active ?? 1) === 0)) {
+        return { success: false, error: 'নিষ্ক্রিয় রেকর্ড AI দিয়ে পরিবর্তন করা যাবে না।' };
+      }
+      if (table === 'AiDynamicOverride' && Number(existing.isActive || 0) !== 1) {
+        return { success: false, error: 'নিষ্ক্রিয় ওভাররাইড AI দিয়ে পরিবর্তন করা যাবে না।' };
+      }
+
+      const snapshotTypes = {
+        notes: 'note_edit',
+        parties: 'party_edit',
+        commodities: 'commodity_edit',
+        AiDynamicOverride: 'AI_OVERRIDE_EDIT',
+      };
+      const snapshotPayload = table === 'notes'
+        ? { note: existing }
+        : table === 'parties'
+          ? { party: existing }
+          : table === 'commodities'
+            ? { commodity: existing }
+            : { override: existing };
       await createRecycleSnapshot(db, {
-        module_type: `${table.toUpperCase()}_EDIT`,
-        module_label: `${table} এডিট পূর্বাবস্থা`,
+        module_type: snapshotTypes[table],
+        module_label: table + ' এডিট পূর্বাবস্থা',
         original_id: String(targetId),
-        title: `পরিবর্তন পূর্বাবস্থা: ${existing.name || existing.name_bn || existing.title || targetId}`,
-        payload: existing,
+        title: 'পরিবর্তন পূর্বাবস্থা: ' + (existing.name || existing.name_bn || existing.title || existing.targetKey || targetId),
+        payload: snapshotPayload,
       });
 
-      // Build updates
-      const allowedCols = Object.keys(data).filter((k) => k !== 'id' && k !== 'created_at');
-      if (allowedCols.length === 0) return { success: false, error: 'কোনো পরিবর্তনযোগ্য কলাম নেই' };
-
-      const setClauses = allowedCols.map((c) => `${c} = ?`).join(', ');
-      const bindVals = allowedCols.map((c) => data[c]);
-      bindVals.push(targetId);
-
-      await db.prepare(`UPDATE ${table} SET ${setClauses} WHERE id = ?`).bind(...bindVals).run();
+      const setClauses = requestedColumns.map((column) => '"' + column + '" = ?');
+      const timestampColumn = table === 'AiDynamicOverride' ? '"updatedAt" = CURRENT_TIMESTAMP' : '"updated_at" = CURRENT_TIMESTAMP';
+      setClauses.push(timestampColumn);
+      const whereClause = table === 'AiDynamicOverride'
+        ? 'id = ? AND isActive = 1'
+        : (table === 'notes'
+          ? 'id = ? AND COALESCE(is_deleted, 0) = 0'
+          : 'id = ? AND COALESCE(is_deleted, 0) = 0 AND COALESCE(is_active, 1) = 1');
+      const result = await db.prepare(
+        'UPDATE "' + table + '" SET ' + setClauses.join(', ') + ' WHERE ' + whereClause
+      ).bind(...requestedColumns.map((column) => data[column]), targetId).run();
+      if (!result.meta?.changes) return { success: false, error: 'রেকর্ডটি পরিবর্তিত হয়েছে; Update করা হয়নি।' };
 
       return {
         success: true,
-        message: `${table} রেকর্ড #${targetId} সফলভাবে আপডেট হয়েছে! (পূর্বের তথ্য রিসাইকেল বিনে সংরক্ষিত) ✏️`,
+        message: table + ' রেকর্ড #' + targetId + ' নিরাপদে আপডেট হয়েছে। পূর্বের তথ্য রিসাইকেল বিনে সংরক্ষিত। ✏️',
       };
     }
 
