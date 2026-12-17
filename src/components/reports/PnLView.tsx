@@ -165,10 +165,11 @@ export const PnLView: React.FC = () => {
   ];
 
   const currentDateText = useMemo(() => {
-    const t = new Date();
-    return `${daysBn[t.getDay()]}, ${isBn ? toBnDigits(t.getDate()) : t.getDate()} ${
-      monthsBn[t.getMonth()]
-    } ${isBn ? toBnDigits(t.getFullYear()) : t.getFullYear()}`;
+    const [year, month, day] = getBstDateString().split('-').map(Number);
+    const dayIndex = new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay();
+    return `${daysBn[dayIndex]}, ${isBn ? toBnDigits(day) : day} ${
+      monthsBn[month - 1]
+    } ${isBn ? toBnDigits(year) : year}`;
   }, [isBn]);
 
   // -------------------------------------------------------------
