@@ -25,7 +25,7 @@ console.log('   MAHA ENTERPRISE - AUTOMATED DRAFT VERIFICATION & ACCOUNTING AUDI
 console.log('================================================================================\n');
 
 const db = new AppDatabase();
-const today = new Date().toISOString().split('T')[0];
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 
 let passedCount = 0;
 let totalCount = 0;
